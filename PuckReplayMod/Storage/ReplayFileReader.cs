@@ -472,6 +472,8 @@ namespace PuckReplayMod
                     return payloadToken.ToObject<MarkerPayload>();
                 case "GoalScored":
                     return payloadToken.ToObject<GoalScoredPayload>();
+                case "CompAdjustDims":
+                    return payloadToken.ToObject<CompAdjustDimsPayload>();
                 default:
                     return payloadToken;
             }

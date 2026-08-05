@@ -38,6 +38,9 @@ namespace PuckReplayMod
         private bool scoreboardCaptureFailureLogged;
         private bool markerInputFailureLogged;
         private bool streamingWriteFailureLogged;
+        private int nextCompAdjustPollTick;
+        private float[] lastCompAdjustDimsValues;
+        private bool compAdjustPollFailureLogged;
         private bool currentRecordingIsManual;
         private bool currentRecordingHasSeenGame;
         private bool currentRecordingSaveConfirmed;
@@ -178,6 +181,8 @@ namespace PuckReplayMod
                     this.scoreboardSnapshotRequested = false;
                 }
 
+                this.PollCompAdjustDims();
+
                 this.currentTick++;
                 if (!this.firstTickLogged)
                 {
@@ -197,6 +202,71 @@ namespace PuckReplayMod
                 this.stalledTickWarningLogged = true;
                 ReplayModLog.Warning("Recording is active, but no replay ticks have advanced after two seconds.");
             }
+        }
+
+        // Competitive Adjustments interop (the quiet path): read the rink/goal geometry
+        // straight from CA on this recording machine and write a dims event when it moves.
+        // Nothing is sent over chat and players see nothing. The geometry only changes on an
+        // admin action, so this polls about once a second, plus once at tick 0 for the
+        // baseline (nextCompAdjustPollTick starts at 0). Records nothing when CA is not
+        // installed here -- read back later as a vanilla rink.
+        private void PollCompAdjustDims()
+        {
+            if (this.currentTick < this.nextCompAdjustPollTick)
+            {
+                return;
+            }
+
+            this.nextCompAdjustPollTick = this.currentTick + Mathf.Max(1, this.settings.CaptureTickRate);
+
+            try
+            {
+                if (!CompAdjustDimsSource.TryRead(out float[] values))
+                {
+                    return;
+                }
+
+                if (ValuesEqual(values, this.lastCompAdjustDimsValues))
+                {
+                    return;
+                }
+
+                this.lastCompAdjustDimsValues = values;
+                this.RecordEvent("CompAdjustDims", CompAdjustDimsCodec.FromValues(values));
+            }
+            catch (Exception exception)
+            {
+                if (!this.compAdjustPollFailureLogged)
+                {
+                    this.compAdjustPollFailureLogged = true;
+                    ReplayModLog.Warning("Competitive Adjustments dims poll failed: " + exception.Message);
+                }
+            }
+        }
+
+        private static bool ValuesEqual(float[] a, float[] b)
+        {
+            if (a == b)
+            {
+                return true;
+            }
+
+            if (a == null || b == null || a.Length != b.Length)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < a.Length; i++)
+            {
+                // Equals, not !=, so a NaN slot compares equal to itself (NaN != NaN is always
+                // true and would otherwise re-record an unchanged dims event on every poll).
+                if (!a[i].Equals(b[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         public void StartRecording(string reason)
@@ -258,6 +328,9 @@ namespace PuckReplayMod
             this.transformCaptureFailureLogged = false;
             this.scoreboardCaptureFailureLogged = false;
             this.streamingWriteFailureLogged = false;
+            this.nextCompAdjustPollTick = 0;
+            this.lastCompAdjustDimsValues = null;
+            this.compAdjustPollFailureLogged = false;
             this.currentRecordingIsManual = ignoreAutoRecord;
             this.currentRecordingHasSeenGame = false;
             this.currentRecordingSaveConfirmed = this.settings.SaveOnDisconnect;

@@ -292,6 +292,28 @@ namespace PuckReplayMod
         public bool IsSystem;
     }
 
+    // The competitive rink/goal geometry in effect at a point in the match, carried out
+    // of Competitive Adjustments as a prefixed chat line and lifted here into structured
+    // data. One is recorded at each game start (the baseline) and one whenever the server
+    // changes the geometry mid-game, so analytics and the viewer can size themselves to
+    // the rink the game was actually played on instead of assuming vanilla. Scales default
+    // to 1 and offsets to 0, i.e. a vanilla rink, so a missing field never resizes anything.
+    [Serializable]
+    public class CompAdjustDimsPayload
+    {
+        public float ArenaScaleX = 1f;   // world X, rink width
+        public float ArenaScaleY = 1f;   // world Y, rink height
+        public float ArenaScaleZ = 1f;   // world Z, rink length
+        public float ArenaOffsetX;
+        public float ArenaOffsetY;
+        public float ArenaOffsetZ;
+        public float GoalSizeX = 1f;
+        public float GoalSizeY = 1f;
+        public float GoalSizeZ = 1f;
+        public float GoalThickness = 1f;
+        public float GoalBackOffset;
+    }
+
     [Serializable]
     public class MarkerPayload
     {

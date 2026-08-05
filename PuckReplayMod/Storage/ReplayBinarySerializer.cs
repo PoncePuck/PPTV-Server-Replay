@@ -23,6 +23,7 @@ namespace PuckReplayMod
         private const byte EventStickSpawned = 14;
         private const byte EventStickDespawned = 15;
         private const byte EventGoalScored = 16;
+        private const byte EventCompAdjustDims = 17;
         internal const string ChunkMagic = "RCH1";
         internal const string KeyframeMagic = "RKF1";
         internal const string IndexMagic = "RIDX";
@@ -418,6 +419,9 @@ namespace PuckReplayMod
                 case EventGoalScored:
                     WriteGoalScored(writer, replayEvent.Payload as GoalScoredPayload);
                     return;
+                case EventCompAdjustDims:
+                    WriteCompAdjustDims(writer, replayEvent.Payload as CompAdjustDimsPayload);
+                    return;
                 default:
                     throw new InvalidDataException("Unknown binary event kind: " + eventKind + ".");
             }
@@ -666,6 +670,8 @@ namespace PuckReplayMod
                     return ReadMarker(reader);
                 case EventGoalScored:
                     return ReadGoalScored(reader);
+                case EventCompAdjustDims:
+                    return ReadCompAdjustDims(reader);
                 default:
                     throw new InvalidDataException("Unknown binary event kind: " + eventKind + ".");
             }
@@ -707,6 +713,8 @@ namespace PuckReplayMod
                     return EventMarker;
                 case "GoalScored":
                     return EventGoalScored;
+                case "CompAdjustDims":
+                    return EventCompAdjustDims;
                 default:
                     throw new InvalidDataException("Replay event type is not supported by the binary format: " + (type ?? "<null>") + ".");
             }
@@ -748,6 +756,8 @@ namespace PuckReplayMod
                     return "Marker";
                 case EventGoalScored:
                     return "GoalScored";
+                case EventCompAdjustDims:
+                    return "CompAdjustDims";
                 default:
                     throw new InvalidDataException("Unknown binary event kind: " + eventKind + ".");
             }
@@ -1059,6 +1069,40 @@ namespace PuckReplayMod
             return new MarkerPayload
             {
                 CreatedUtcTicks = reader.ReadInt64()
+            };
+        }
+
+        private static void WriteCompAdjustDims(BinaryWriter writer, CompAdjustDimsPayload payload)
+        {
+            payload = payload ?? new CompAdjustDimsPayload();
+            writer.Write(payload.ArenaScaleX);
+            writer.Write(payload.ArenaScaleY);
+            writer.Write(payload.ArenaScaleZ);
+            writer.Write(payload.ArenaOffsetX);
+            writer.Write(payload.ArenaOffsetY);
+            writer.Write(payload.ArenaOffsetZ);
+            writer.Write(payload.GoalSizeX);
+            writer.Write(payload.GoalSizeY);
+            writer.Write(payload.GoalSizeZ);
+            writer.Write(payload.GoalThickness);
+            writer.Write(payload.GoalBackOffset);
+        }
+
+        private static CompAdjustDimsPayload ReadCompAdjustDims(BinaryReader reader)
+        {
+            return new CompAdjustDimsPayload
+            {
+                ArenaScaleX = reader.ReadSingle(),
+                ArenaScaleY = reader.ReadSingle(),
+                ArenaScaleZ = reader.ReadSingle(),
+                ArenaOffsetX = reader.ReadSingle(),
+                ArenaOffsetY = reader.ReadSingle(),
+                ArenaOffsetZ = reader.ReadSingle(),
+                GoalSizeX = reader.ReadSingle(),
+                GoalSizeY = reader.ReadSingle(),
+                GoalSizeZ = reader.ReadSingle(),
+                GoalThickness = reader.ReadSingle(),
+                GoalBackOffset = reader.ReadSingle()
             };
         }
 
