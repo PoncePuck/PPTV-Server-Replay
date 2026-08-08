@@ -24,8 +24,20 @@ namespace PuckReplayMod
         private int nextEventIndex;
         private int lastAppliedTick = -1;
         private GameStatePayload gameState;
+        private CompAdjustDimsPayload currentDims;
 
         public static bool IsApplyingReplayGameState { get; private set; }
+
+        /// <summary>
+        /// The Competitive Adjustments rink/goal geometry applied so far in this playback,
+        /// or null on a vanilla (unmodded) rink. Tracks forward playback; for an
+        /// authoritative value at an arbitrary tick (e.g. right after a keyframe seek)
+        /// resolve from the event list with <see cref="CompAdjustDimsCodec.TryGetDimsAtTick"/>.
+        /// </summary>
+        public CompAdjustDimsPayload CurrentCompAdjustDims
+        {
+            get { return this.currentDims; }
+        }
 
         public ReplayGameStatePlaybackService(ReplayModSettings settings)
         {
@@ -35,6 +47,7 @@ namespace PuckReplayMod
         public void Start(ReplaySessionData session)
         {
             this.Close();
+            this.currentDims = null;
             if (this.settings == null || this.settings.ClearChatOnPlaybackStart)
             {
                 this.ClearChatMessages();
@@ -144,6 +157,9 @@ namespace PuckReplayMod
                     break;
                 case "ChatMessage":
                     this.ApplyChatMessage(replayEvent.Payload as ChatMessagePayload);
+                    break;
+                case "CompAdjustDims":
+                    this.currentDims = replayEvent.Payload as CompAdjustDimsPayload ?? this.currentDims;
                     break;
             }
         }
