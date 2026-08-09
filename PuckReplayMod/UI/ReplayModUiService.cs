@@ -185,7 +185,10 @@ namespace PuckReplayMod
             this.statusLabel = null;
             this.timelineLabel = null;
             this.playbackUiInputActive = false;
-            this.playbackUiMouseRequiredApplied = false;
+            // Release the flag before clearing the latch. Clearing it alone leaves the game's
+            // isMouseRequired stranded on with nothing left that will ever push it back off, which
+            // kills the spectator camera for the rest of the session.
+            this.SetPlaybackUiMouseRequired(false);
             this.loadedPlaybackTimelineFilePath = null;
             this.playbackTimelineMarkers.Clear();
             this.playbackGameSegments.Clear();
@@ -275,7 +278,7 @@ namespace PuckReplayMod
                 this.statusLabel = null;
                 this.timelineLabel = null;
                 this.playbackUiInputActive = false;
-                this.playbackUiMouseRequiredApplied = false;
+                this.SetPlaybackUiMouseRequired(false);
                 this.loadedPlaybackTimelineFilePath = null;
                 this.playbackTimelineMarkers.Clear();
                 this.playbackGameSegments.Clear();
@@ -766,7 +769,7 @@ namespace PuckReplayMod
                     this.ClearPlaybackTimelineMarkers();
                 }
 
-                this.SetPlaybackUiMouseRequired(false);
+                this.RefreshMouseRequired();
                 return;
             }
 
@@ -777,7 +780,7 @@ namespace PuckReplayMod
                 this.playbackProgressBar.pickingMode = PickingMode.Ignore;
             }
 
-            this.SetPlaybackUiMouseRequired(controlsInteractive);
+            this.RefreshMouseRequired();
 
             int currentTick = Math.Max(0, this.playback.CurrentTick);
             int totalTicks = Math.Max(currentTick, this.playback.TotalTicks);
@@ -3278,17 +3281,7 @@ namespace PuckReplayMod
             this.RefreshPlaybackControls();
             this.RefreshStorageBadge();
             this.StartAutomaticUpdateCheck();
-
-            try
-            {
-                GlobalStateManager.SetUIState(new Dictionary<string, object>
-                {
-                    { "isMouseRequired", true }
-                });
-            }
-            catch (Exception)
-            {
-            }
+            this.RefreshMouseRequired();
         }
 
         private void StartAutomaticUpdateCheck()
@@ -3339,6 +3332,7 @@ namespace PuckReplayMod
             this.root.pickingMode = PickingMode.Ignore;
             this.managerPanel.pickingMode = PickingMode.Ignore;
             this.RefreshPlaybackControls();
+            this.RefreshMouseRequired();
         }
 
         internal bool TryCloseManager()
@@ -3391,7 +3385,7 @@ namespace PuckReplayMod
                     this.RefreshPlaybackControls();
                 }
 
-                this.SetPlaybackUiMouseRequired(false);
+                this.RefreshMouseRequired();
                 return;
             }
 
@@ -3454,7 +3448,7 @@ namespace PuckReplayMod
             if (this.captureModeActive && this.settings != null && this.settings.CaptureModeHidePlaybackControls)
             {
                 this.playbackUiInputActive = false;
-                this.SetPlaybackUiMouseRequired(false);
+                this.RefreshMouseRequired();
             }
 
             if (!this.captureModeActive)
@@ -3561,6 +3555,20 @@ namespace PuckReplayMod
             }
 
             this.captureHiddenElements.Clear();
+        }
+
+        // The single owner of the game's isMouseRequired flag. Every reason the mod has for wanting
+        // the mouse is folded in here and the result is pushed once, because the game latches the
+        // flag globally and never recomputes it for us: UIManager.CheckMouseRequirement only looks at
+        // its own UIViews, and the mod's manager is a plain VisualElement, not a UIView.
+        //
+        // Getting this wrong strands the flag on, and Puck's spectator camera discards ALL movement
+        // and look input while it is set (SpectatorCamera zeroes every axis under
+        // GlobalStateManager.UIState.IsMouseRequired), which reads to the user as a dead camera for
+        // the rest of the session.
+        private void RefreshMouseRequired()
+        {
+            this.SetPlaybackUiMouseRequired(this.isManagerVisible || this.playbackUiInputActive);
         }
 
         private void SetPlaybackUiMouseRequired(bool isRequired)
