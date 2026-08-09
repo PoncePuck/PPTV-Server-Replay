@@ -182,6 +182,18 @@ namespace PuckReplayMod
                     return;
                 }
 
+                // The host start fails asynchronously, well after TryStartLocalReplaySession returns:
+                // the bind only happens once the backend has authenticated. Without this the session
+                // just never appears and the timeout below reports the symptom ("not in a local
+                // host/practice session") half a minute after the actual cause.
+                string sessionStartFailure = this.nativePlayback.SessionStartFailureReason;
+                if (!string.IsNullOrEmpty(sessionStartFailure))
+                {
+                    ReplayModLog.Warning("Local native replay session failed to start: " + sessionStartFailure + ".");
+                    this.Close();
+                    return;
+                }
+
                 if (Time.realtimeSinceStartup - this.nativePrepareStartRealtime > 30f)
                 {
                     ReplayModLog.Warning("Local native replay session did not become ready in time: " + this.nativePlayback.GetUnavailableReason());

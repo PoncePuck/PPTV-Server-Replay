@@ -37,6 +37,13 @@ namespace PuckReplayMod
         private bool firstPersonCameraSmoothingInitialized;
         private ulong? firstPersonCameraSmoothingTargetClientId;
         private Quaternion firstPersonCameraSmoothedRotation = Quaternion.identity;
+        private ushort activeSessionPort;
+        private bool sessionFailureListenersRegistered;
+        private bool sessionStartPending;
+        private int sessionStartFrame;
+        private string sessionStartFailureReason;
+        private Action<Dictionary<string, object>> transportFailureListener;
+        private Action<Dictionary<string, object>> serverStartFailedListener;
 
         public NativeReplayPlaybackService(ReplayModSettings settings)
         {
@@ -100,6 +107,14 @@ namespace PuckReplayMod
             }
         }
 
+        // Set by the game's own failure events once the practice host fails to come up. Nothing else
+        // tells the mod: the transport failure handler clears the client/server role before shutting
+        // down, so OnClientStopped/OnServerStopped never fire and the session simply never appears.
+        public string SessionStartFailureReason
+        {
+            get { return this.sessionStartFailureReason; }
+        }
+
         public bool TryStartLocalReplaySession()
         {
             if (!this.CanStartLocalReplaySession)
@@ -108,13 +123,143 @@ namespace PuckReplayMod
             }
 
             this.replaySpectatorCameraAdjusted = false;
-            ReplayModLog.Info("Starting local practice session for native replay playback.");
-            EventManager.TriggerEvent("Event_OnPlayClickPractice", null);
-            return true;
+            this.sessionStartFailureReason = null;
+
+            ServerManager serverManager = NetworkBehaviourSingleton<ServerManager>.Instance;
+            if (serverManager == null)
+            {
+                this.sessionStartFailureReason = "the game's server manager is unavailable";
+                return false;
+            }
+
+            ushort port = ReplaySessionPortPicker.PickPort();
+            this.activeSessionPort = port;
+            this.RegisterSessionFailureListeners();
+            this.sessionStartPending = true;
+            this.sessionStartFrame = Time.frameCount;
+
+            // StartHost rather than Event_OnPlayClickPractice: the game's practice handler passes the
+            // hardcoded 30609, and StartHost overwrites ServerConfig with a fresh object, so the port
+            // cannot be injected any earlier. ServerManagerController is the event's only listener on
+            // both builds and its handler body is exactly this call, so nothing else is skipped, and
+            // ServerManager.StartHost is identical on B1153 and B1213.
+            try
+            {
+                ReplayModLog.Info(port == ReplaySessionPortPicker.DefaultPracticePort
+                    ? "Starting local practice session for native replay playback on port " + port + "."
+                    : "Practice port " + ReplaySessionPortPicker.DefaultPracticePort +
+                        " is not bindable on this machine; starting the local replay session on port " + port + ".");
+                serverManager.StartHost(port, "PRACTICE", 1, null, isPublic: false, useVoip: false);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                // Deliberately no retry through Event_OnPlayClickPractice: that re-enters this same
+                // StartHost on the hardcoded port, so it would fail again for the same reason -- and
+                // if the first call got as far as Authenticate() before throwing, it would emit a
+                // second authentication request and leave the transport pointed at 30609.
+                this.sessionStartPending = false;
+                this.sessionStartFailureReason = "the practice host could not be started (" + exception.Message + ")";
+                ReplayModLog.Warning("Direct practice host start failed: " + exception);
+                return false;
+            }
+        }
+
+        private void RegisterSessionFailureListeners()
+        {
+            if (this.sessionFailureListenersRegistered)
+            {
+                return;
+            }
+
+            // Cached in fields because RemoveEventListener matches on delegate identity.
+            if (this.transportFailureListener == null)
+            {
+                this.transportFailureListener = this.HandleSessionTransportFailure;
+                this.serverStartFailedListener = this.HandleSessionServerStartFailed;
+            }
+
+            EventManager.AddEventListener("Event_OnTransportFailure", this.transportFailureListener);
+            EventManager.AddEventListener("Event_OnServerStartFailed", this.serverStartFailedListener);
+            this.sessionFailureListenersRegistered = true;
+        }
+
+        private void UnregisterSessionFailureListeners()
+        {
+            if (!this.sessionFailureListenersRegistered)
+            {
+                return;
+            }
+
+            // The flag is cleared last: dropping it first would mark the listeners detached even if a
+            // removal threw, and EventManager does not de-duplicate, so the next playback would append
+            // a second copy that nothing ever removes.
+            try
+            {
+                EventManager.RemoveEventListener("Event_OnTransportFailure", this.transportFailureListener);
+                EventManager.RemoveEventListener("Event_OnServerStartFailed", this.serverStartFailedListener);
+                this.sessionFailureListenersRegistered = false;
+            }
+            catch (Exception exception)
+            {
+                ReplayModLog.Warning("Failed to detach replay session failure listeners: " + exception.Message);
+            }
+        }
+
+        // Both events are process-wide and carry no session identity, so they are only believed inside
+        // the window between requesting the host and playback actually starting. Without that gate a
+        // failure belonging to the previous replay's teardown -- or a genuine mid-playback transport
+        // drop much later -- would be reported as this session failing to start.
+        private bool IsOurSessionStartFailure()
+        {
+            // The bind cannot fail in the same frame as the request: StartHost only sets the transport
+            // address and then waits on a backend authentication round trip. Anything arriving this
+            // frame therefore belongs to the session being torn down, not the one being started.
+            return this.sessionStartPending && Time.frameCount != this.sessionStartFrame;
+        }
+
+        private void HandleSessionTransportFailure(Dictionary<string, object> message)
+        {
+            if (!this.IsOurSessionStartFailure() || !string.IsNullOrEmpty(this.sessionStartFailureReason))
+            {
+                return;
+            }
+
+            this.sessionStartFailureReason = "the network transport failed while starting the local replay session on port " + this.activeSessionPort;
+        }
+
+        private void HandleSessionServerStartFailed(Dictionary<string, object> message)
+        {
+            if (!this.IsOurSessionStartFailure())
+            {
+                return;
+            }
+
+            object portValue;
+            if (message == null || !message.TryGetValue("port", out portValue) || !(portValue is ushort))
+            {
+                return;
+            }
+
+            ushort port = (ushort)portValue;
+            if (port != this.activeSessionPort)
+            {
+                // Some other host start failed. The port is what identifies ours.
+                return;
+            }
+
+            // More precise than a bare transport failure, and it names the port, so it overwrites.
+            this.sessionStartFailureReason = "the local replay session could not bind port " + port +
+                " (the port is in use, or reserved on this machine)";
         }
 
         public string GetUnavailableReason()
         {
+            if (!string.IsNullOrEmpty(this.sessionStartFailureReason))
+            {
+                return this.sessionStartFailureReason;
+            }
+
             if (NetworkManager.Singleton == null)
             {
                 return "network manager is unavailable";
@@ -145,6 +290,9 @@ namespace PuckReplayMod
                 return false;
             }
 
+            // CanPlay requires IsHost, so the practice host is up: anything that fails from here on is
+            // a mid-session problem, not a failed start, and must not be reported as one.
+            this.sessionStartPending = false;
             this.currentSession = session;
             this.currentChunkedIndex = this.TryLoadChunkedIndex(filePath);
             this.isLazyChunkPlayback = session != null && session.IsLazyChunkRange && this.currentChunkedIndex != null;
@@ -829,6 +977,11 @@ namespace PuckReplayMod
 
         public void Close()
         {
+            this.UnregisterSessionFailureListeners();
+            this.sessionStartFailureReason = null;
+            this.sessionStartPending = false;
+            this.sessionStartFrame = 0;
+            this.activeSessionPort = 0;
             this.gameStatePlayback.Close();
             this.engine.Stop();
             this.IsPlaying = false;
