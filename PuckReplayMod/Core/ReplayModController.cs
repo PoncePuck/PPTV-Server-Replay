@@ -158,6 +158,8 @@ namespace PuckReplayMod
                 }
             }
 
+            ForeignReplayModGuard.TickThrottled();
+
             if (this.Settings != null && this.Settings.EnableDebugProfiling)
             {
                 this.TrackJoinFrameProfile();

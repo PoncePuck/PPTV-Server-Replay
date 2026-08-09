@@ -4,7 +4,15 @@ namespace PuckReplayMod
     {
         public const string ModName = "Replay Mod";
 
+        // Historic id, kept only so the value is not lost. Do NOT use it as the Harmony owner id:
+        // upstream's Replay Mod ships the same constant, so both copies owned the same patches and
+        // UnpatchSelf() from either one silently removed the other's. Nothing else ever read it --
+        // settings, files and folders key off ReplayModSettings' own prefix and ReplayMagic.
         public const string ModGuid = "puck.replaymod.client";
+
+        // Harmony owner id for THIS fork's patches, scoped to ForkId so it cannot collide with
+        // another copy of the mod. See ForeignReplayModGuard.
+        public const string HarmonyId = "puck.replaymod." + ForkId;
         public const string ModVersion = "0.1.6";
         // Oldest Puck build this mod still runs on. The build actually running is detected at
         // load (GameVersionCompat) and is what gets stamped into a recording's header; this

@@ -107,6 +107,10 @@ namespace PuckReplayMod
         public void Play(string filePath)
         {
             this.Close();
+            // A duplicate copy of the mod re-installs its patches on every disconnect, and the one on
+            // Server_SpawnSpectatorCamera stops the spectator camera ever being created -- which
+            // looks exactly like this mod failing to play the replay.
+            ForeignReplayModGuard.Sweep("replay playback start");
             this.currentFilePath = filePath;
             this.pendingLoadException = null;
             this.pendingLoadTask = Task.Run(delegate

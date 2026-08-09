@@ -8,7 +8,9 @@ namespace PuckReplayMod
 {
     public class PuckReplayModInit : IPuckPlugin
     {
-        private static readonly Harmony Harmony = new Harmony(ReplayModConstants.ModGuid);
+        // HarmonyId, not ModGuid: upstream's Replay Mod ships the same ModGuid, so both copies
+        // owned the same patches and UnpatchSelf() from either removed the other's.
+        private static readonly Harmony Harmony = new Harmony(ReplayModConstants.HarmonyId);
 
         public bool OnEnable()
         {
@@ -19,6 +21,10 @@ namespace PuckReplayMod
                 ReplayModLog.Info("Detected " + GameVersionCompat.Describe() + ".");
                 ReplayModController.Create();
                 ApplyPatches();
+                // After our own patches, so a duplicate copy's orphaned patches are removed without
+                // touching ours. On a client this always finds nothing yet -- Plugins/ copies enable
+                // before Workshop ones -- which is why the guard also listens for enable failures.
+                ForeignReplayModGuard.Initialize(Harmony);
                 try
                 {
                     ReplayCompatReport.Log();
@@ -45,6 +51,7 @@ namespace PuckReplayMod
             try
             {
                 ReplayModLog.Info("Disabling...");
+                ForeignReplayModGuard.Shutdown();
                 Harmony.UnpatchSelf();
                 ReplayModController.DestroyInstance();
                 ReplayModLog.Info("Disabled.");
