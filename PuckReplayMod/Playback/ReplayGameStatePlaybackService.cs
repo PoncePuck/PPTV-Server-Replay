@@ -21,6 +21,8 @@ namespace PuckReplayMod
         private readonly Dictionary<ulong, Player> scoreboardPlayers = new Dictionary<ulong, Player>();
         private readonly List<ChatMessage> replayChatMessages = new List<ChatMessage>();
 
+        private readonly CompAdjustDimsApplier dimsApplier = new CompAdjustDimsApplier();
+
         private int nextEventIndex;
         private int lastAppliedTick = -1;
         private GameStatePayload gameState;
@@ -48,6 +50,7 @@ namespace PuckReplayMod
         {
             this.Close();
             this.currentDims = null;
+            this.dimsApplier.Capture();
             if (this.settings == null || this.settings.ClearChatOnPlaybackStart)
             {
                 this.ClearChatMessages();
@@ -93,6 +96,10 @@ namespace PuckReplayMod
             }
 
             this.lastAppliedTick = replayTick;
+            // After the drain loop, so currentDims is whatever the recording says for this tick --
+            // including after a Rewind, which re-walks from the start. Every seek path reaches
+            // ApplyThrough, so they all get the rink resize for free.
+            this.dimsApplier.Apply(this.currentDims);
             this.ApplyGameState();
             this.ApplyPlayerStates();
             RemoveLocalNonReplayPlayerFromScoreboard();
@@ -112,6 +119,8 @@ namespace PuckReplayMod
             this.nextEventIndex = 0;
             this.lastAppliedTick = -1;
             this.gameState = null;
+            this.currentDims = null;
+            this.dimsApplier.Restore();
         }
 
         private void Rewind()
@@ -126,6 +135,9 @@ namespace PuckReplayMod
             this.nextEventIndex = 0;
             this.lastAppliedTick = -1;
             this.gameState = null;
+            // Symmetric with gameState: the re-walk from index 0 rebuilds it, and without this a
+            // seek backwards past a mid-match resize would keep the later rink.
+            this.currentDims = null;
         }
 
         private void ApplyEvent(ReplayEventDto replayEvent)

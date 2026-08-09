@@ -37,6 +37,7 @@ namespace PuckReplayMod
         private bool firstPersonCameraSmoothingInitialized;
         private ulong? firstPersonCameraSmoothingTargetClientId;
         private Quaternion firstPersonCameraSmoothedRotation = Quaternion.identity;
+        private Mod compAdjustEnabledForSession;
         private ushort activeSessionPort;
         private bool sessionFailureListenersRegistered;
         private bool sessionStartPending;
@@ -132,6 +133,8 @@ namespace PuckReplayMod
                 return false;
             }
 
+            EnableCompetitiveAdjustmentsForSession();
+
             ushort port = ReplaySessionPortPicker.PickPort();
             this.activeSessionPort = port;
             this.RegisterSessionFailureListeners();
@@ -162,6 +165,96 @@ namespace PuckReplayMod
                 this.sessionStartFailureReason = "the practice host could not be started (" + exception.Message + ")";
                 ReplayModLog.Warning("Direct practice host start failed: " + exception);
                 return false;
+            }
+        }
+
+        // Competitive Adjustments' Workshop id. Enabling it is what lets CompAdjustDimsApplier put the
+        // rink back the size the replay was recorded at.
+        private const string CompetitiveAdjustmentsModId = "3689734278";
+
+        // Turns CA on for this playback session only, the same way the game turns a mod on ad-hoc when
+        // a server requires it: Enable() without ModManager.SetModStatus, so nothing is written to the
+        // user's saved mod status. It reverts by itself -- playback ends with NetworkManager.Shutdown,
+        // and ModManagerController re-applies the persisted status on Disconnected.
+        //
+        // It has to happen before the host starts, not when the first dims event is applied: CA's
+        // server-side init is a Harmony postfix on NetworkManager.StartHost, and enabling it after
+        // that leaves CA inert for the whole session. The replay is still loading at this point, so
+        // whether it actually carries a resize is not yet known -- CompAdjustDimsApplier decides that
+        // later, and collapses the rink to vanilla when the recording has no geometry.
+        //
+        // The server-declares/client-enables route (ServerConfig.mods + ClientRequiredModIds) cannot
+        // be used here: a listen host is its own client, so requiring a mod rejects client 0 with
+        // MissingMods, and the reconnect state machine that would normally follow has no host-restart
+        // path.
+        private void EnableCompetitiveAdjustmentsForSession()
+        {
+            try
+            {
+                // Asking the domain whether CA's assembly is loaded, rather than checking for a
+                // plugin folder called "CompetitiveAdjustments": a local build in a folder named
+                // anything else is invisible to GetPluginById, and enabling the Workshop copy
+                // alongside it would load CA twice, with two sets of statics and Harmony patches.
+                if (CompAdjustDimsApplier.IsCompetitiveAdjustmentsLoaded())
+                {
+                    return;
+                }
+
+                Mod mod = ModManager.GetModById(CompetitiveAdjustmentsModId);
+                if (mod == null)
+                {
+                    // Not installed. Deliberately not subscribed on the user's behalf: the game only
+                    // ever does that after they accept a popup warning about executable code, and a
+                    // replay file is not a good enough reason to bypass it.
+                    return;
+                }
+
+                if (mod.IsEnabled)
+                {
+                    return;
+                }
+
+                if (!mod.IsReady)
+                {
+                    ReplayModLog.Info("Competitive Adjustments is installed but not ready yet; this replay will play on a vanilla rink.");
+                    return;
+                }
+
+                if (mod.Enable())
+                {
+                    this.compAdjustEnabledForSession = mod;
+                    ReplayModLog.Info("Enabled Competitive Adjustments for this replay session; it is turned off again when playback ends.");
+                }
+            }
+            catch (Exception exception)
+            {
+                ReplayModLog.Warning("Could not enable Competitive Adjustments for the replay session: " + exception.Message);
+            }
+        }
+
+        // The game's own ad-hoc revert (ModManagerController re-applying the persisted status on
+        // Disconnected) only fires if a client actually started and stopped. A practice host that
+        // never comes up -- a bind failure, or StartHost quietly doing nothing because the transport
+        // was already listening -- would otherwise leave CA enabled and patched in the main menu.
+        private void DisableCompetitiveAdjustmentsForSession()
+        {
+            Mod mod = this.compAdjustEnabledForSession;
+            this.compAdjustEnabledForSession = null;
+            if (mod == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (mod.IsEnabled)
+                {
+                    mod.Disable();
+                }
+            }
+            catch (Exception exception)
+            {
+                ReplayModLog.Warning("Could not disable Competitive Adjustments after the replay session: " + exception.Message);
             }
         }
 
@@ -983,6 +1076,9 @@ namespace PuckReplayMod
             this.sessionStartFrame = 0;
             this.activeSessionPort = 0;
             this.gameStatePlayback.Close();
+            // Strictly after gameStatePlayback.Close(), which is what puts CA's config back:
+            // disabling CA first would leave the replay's geometry sitting in the operator's file.
+            this.DisableCompetitiveAdjustmentsForSession();
             this.engine.Stop();
             this.IsPlaying = false;
             this.currentSession = null;
