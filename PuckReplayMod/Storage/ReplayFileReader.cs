@@ -422,9 +422,10 @@ namespace PuckReplayMod
                 throw new InvalidDataException("Replay magic does not match " + ReplayModConstants.ReplayMagic + ".");
             }
 
-            if (header.FormatVersion > ReplayModConstants.ReplayDtoFormatVersion)
+            if (!ReplayFormatVersions.IsReadableJsonDtoVersion(header.FormatVersion))
             {
-                throw new InvalidDataException("Replay format version " + header.FormatVersion + " is newer than this mod supports.");
+                throw new InvalidDataException("Replay format version " + header.FormatVersion +
+                    " is newer than this mod supports (" + ReplayFormatVersions.DescribeLineage(header.FormatVersion) + ").");
             }
 
             if (header.TickRate <= 0)

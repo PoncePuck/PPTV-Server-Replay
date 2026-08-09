@@ -795,9 +795,17 @@ namespace PuckReplayMod
                     false);
             }
 
+            // Resolved from the version lineage rather than compared against a bare number: this fork
+            // and upstream mint versions in the same counters, so "higher than ours" does not mean
+            // "newer than ours". See ReplayFormatVersions.
+            ReplayFormatSupport formatSupport = replay.ReplayContainerFormat == ReplayModConstants.ReplayBinaryMagic
+                ? ReplayFormatVersions.GetSupport(replay.ReplayContainerVersion, replay.ReplayFormatVersion)
+                : (ReplayFormatVersions.IsReadableJsonDtoVersion(replay.ReplayFormatVersion)
+                    ? ReplayFormatSupport.Current
+                    : ReplayFormatSupport.Unsupported);
+
             if (replay.SummaryCacheVersion > ReplayModConstants.ReplaySummaryCacheVersion ||
-                replay.ReplayFormatVersion > ReplayModConstants.ReplayDtoFormatVersion ||
-                (replay.ReplayContainerFormat == ReplayModConstants.ReplayBinaryMagic && replay.ReplayContainerVersion > ReplayModConstants.ReplayBinaryFormatVersion))
+                formatSupport == ReplayFormatSupport.Unsupported)
             {
                 return new CompatibilityBadge(
                     "UNSUPPORTED",
@@ -814,6 +822,19 @@ namespace PuckReplayMod
                     "This replay has an older summary cache. Replay Mod will refresh it in the background.",
                     Color.black,
                     new Color(0.95f, 0.7f, 0.18f, 1f),
+                    false);
+            }
+
+            // Checked before OLDER: an upstream recording carries a lower DTO version than ours and
+            // would otherwise be labelled as merely old, which says the wrong thing about where it
+            // came from.
+            if (formatSupport == ReplayFormatSupport.Upstream)
+            {
+                return new CompatibilityBadge(
+                    "UPSTREAM",
+                    "This replay was recorded by the original Replay Mod, in its own format. It is readable here and plays back, but was not written by this mod.",
+                    Color.white,
+                    new Color(0.16f, 0.34f, 0.62f, 1f),
                     false);
             }
 

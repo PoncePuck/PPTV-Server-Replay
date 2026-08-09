@@ -78,7 +78,7 @@ namespace PuckReplayMod
             using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
             {
                 containerVersion = ReadAndValidatePrelude(reader);
-                return ReadHeader(reader);
+                return ReadHeader(reader, containerVersion);
             }
         }
 
@@ -90,7 +90,7 @@ namespace PuckReplayMod
                 int containerVersion = ReadAndValidatePrelude(reader);
                 ReplaySessionData session = new ReplaySessionData
                 {
-                    Header = ReadHeader(reader),
+                    Header = ReadHeader(reader, containerVersion),
                     Events = new List<ReplayEventDto>()
                 };
 
@@ -128,7 +128,7 @@ namespace PuckReplayMod
             using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
             {
                 int containerVersion = ReadAndValidatePrelude(reader);
-                ReplayHeaderDto header = ReadHeader(reader);
+                ReplayHeaderDto header = ReadHeader(reader, containerVersion);
                 if (containerVersion < ChunkedFormatVersion)
                 {
                     return false;
@@ -155,7 +155,7 @@ namespace PuckReplayMod
             using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
             {
                 int containerVersion = ReadAndValidatePrelude(reader);
-                ReplayHeaderDto header = ReadHeader(reader);
+                ReplayHeaderDto header = ReadHeader(reader, containerVersion);
                 if (containerVersion < ChunkedFormatVersion)
                 {
                     throw new InvalidDataException("Replay is not chunked.");
@@ -198,7 +198,7 @@ namespace PuckReplayMod
             using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
             {
                 int containerVersion = ReadAndValidatePrelude(reader);
-                ReplayHeaderDto header = ReadHeader(reader);
+                ReplayHeaderDto header = ReadHeader(reader, containerVersion);
                 if (containerVersion >= ChunkedFormatVersion)
                 {
                     ReplayChunkedFileIndex index = ReadChunkedIndex(reader, containerVersion, header);
@@ -281,9 +281,10 @@ namespace PuckReplayMod
             }
 
             int version = reader.ReadInt32();
-            if (version < 1 || version > ReplayModConstants.ReplayBinaryFormatVersion)
+            if (!ReplayFormatVersions.IsReadableContainerVersion(version))
             {
-                throw new InvalidDataException("Replay binary format version " + version + " is not supported.");
+                throw new InvalidDataException("Replay binary format version " + version +
+                    " is not supported (" + ReplayFormatVersions.DescribeLineage(version) + ").");
             }
 
             return version;
@@ -313,7 +314,7 @@ namespace PuckReplayMod
             writer.Write(header.HasMarkers);
         }
 
-        private static ReplayHeaderDto ReadHeader(BinaryReader reader)
+        private static ReplayHeaderDto ReadHeader(BinaryReader reader, int containerVersion)
         {
             ReplayHeaderDto header = new ReplayHeaderDto
             {
@@ -333,11 +334,11 @@ namespace PuckReplayMod
                 HasMarkers = reader.ReadBoolean()
             };
 
-            ValidateHeader(header);
+            ValidateHeader(header, containerVersion);
             return header;
         }
 
-        private static void ValidateHeader(ReplayHeaderDto header)
+        private static void ValidateHeader(ReplayHeaderDto header, int containerVersion)
         {
             if (header == null)
             {
@@ -349,9 +350,12 @@ namespace PuckReplayMod
                 throw new InvalidDataException("Replay magic does not match " + ReplayModConstants.ReplayMagic + ".");
             }
 
-            if (header.FormatVersion > ReplayModConstants.ReplayDtoFormatVersion)
+            if (!ReplayFormatVersions.IsReadableDtoVersion(containerVersion, header.FormatVersion))
             {
-                throw new InvalidDataException("Replay DTO format version " + header.FormatVersion + " is newer than this mod supports.");
+                throw new InvalidDataException("Replay DTO format version " + header.FormatVersion +
+                    " is newer than this mod supports in a container " + containerVersion + " replay (" +
+                    ReplayFormatVersions.DescribeLineage(containerVersion) + ", readable up to DTO " +
+                    ReplayFormatVersions.MaxReadableDtoVersionFor(containerVersion) + ").");
             }
 
             if (header.TickRate <= 0)
