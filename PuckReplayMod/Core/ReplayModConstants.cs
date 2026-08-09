@@ -3,6 +3,7 @@ namespace PuckReplayMod
     public static class ReplayModConstants
     {
         public const string ModName = "Replay Mod";
+
         public const string ModGuid = "puck.replaymod.client";
         public const string ModVersion = "0.1.6";
         // Oldest Puck build this mod still runs on. The build actually running is detected at
@@ -13,31 +14,45 @@ namespace PuckReplayMod
         public const string ReplaySummaryFileSuffix = ".summary.json";
         public const string ReplayMagic = "PUCK_REPLAY_V2";
         public const string ReplayBinaryMagic = "PRB1";
-        // Bumped to 5 with the CompAdjustDims event (binary kind 17). A build predating that
-        // event cannot skip it (the format has no per-event length prefix), so this makes its
-        // ValidateHeader reject such a replay cleanly ("newer format") instead of throwing an
-        // unknown-event-kind error partway through loading the whole match.
-        // What this mod WRITES. Read ceilings are separate (below) so that reading a foreign format
-        // never implies writing it.
+        // Identity of THIS fork. Every rule below that says "this fork" means the project published at
+        // ForkId -- not whoever happens to be compiling the file.
+        //
+        // Stated as a constant rather than left implicit because these files get backported. If this
+        // source is merged into JohnEaganFS/Replay-Mod, or lifted into a third fork, a rule written as
+        // a bare "we" silently follows the code and starts claiming things on behalf of a project that
+        // never agreed to them. Keyed to ForkId, the same rule reads as obviously not theirs the moment
+        // the identity no longer matches the repository it is sitting in.
+        public const string ForkId = "PoncePuck/PPTV-Server-Replay";
+
+        // What ForkId WRITES. Read ceilings are separate (below) so that reading a foreign format
+        // never implies writing it. DTO 5 came in with the CompAdjustDims event (binary kind 17): a
+        // build predating that event cannot skip it, because the format has no per-event length
+        // prefix, so the bump makes an older ValidateHeader reject such a replay cleanly instead of
+        // failing on an unknown event kind partway through the match.
         public const int ReplayDtoFormatVersion = 5;
         public const int ReplayBinaryFormatVersion = 5;
 
-        // Version namespaces.
+        // Version namespaces, owned by ForkId.
         //
-        // Upstream (JohnEaganFS/Replay-Mod) and this fork increment the same two counters
-        // independently: upstream is on container 6 / DTO 4, this fork on container 5 / DTO 5. A bare
-        // number therefore does not say who minted it, and upstream reaching DTO 5 would produce a
-        // file this mod would happily accept and misparse -- the format has no per-event length
-        // prefixes, so that decodes into plausible garbage rather than failing cleanly.
+        // Two codebases increment these same counters independently: upstream (JohnEaganFS/Replay-Mod)
+        // is on container 6 / DTO 4, ForkId on container 5 / DTO 5. A bare number therefore does not
+        // say who minted it, and upstream reaching DTO 5 would produce a file this reader would accept
+        // and misparse -- the format has no per-event length prefixes, so it decodes into plausible
+        // garbage rather than failing cleanly.
         //
-        // The rule: this fork never mints another number in the shared low range. The next time the
-        // format changes here it writes ForkVersionBase, not 6. Upstream will never reach 1000, so
-        // from then on a version identifies its own lineage. Until that happens we keep writing 5/5,
-        // so no file this mod produces changes by a single byte.
+        // THE RULE, AND IT BINDS ForkId ONLY: the fork identified by ForkId never mints another number
+        // in the shared low range. The next time the format changes here it writes ForkVersionBase,
+        // not 6. Upstream will never reach 1000, so from then on a version identifies its own lineage.
+        // Until that happens ForkId keeps writing 5/5, so no file it produces changes by a byte.
         //
-        // Files already written are unambiguous too: upstream's container is already 6 and only
-        // rises, so any upstream file carrying DTO 5 necessarily carries container >= 6. The pair
-        // (container 5, DTO 5) is permanently ours.
+        // If you are reading this in a repository that is NOT ForkId -- a backport, a re-fork, a merge
+        // upstream -- this reservation is not yours and following it would recreate the collision it
+        // exists to prevent. Set ForkId to your own project and pick a DIFFERENT base, or delete the
+        // rule and the Fork* constants outright.
+        //
+        // Files already written are unambiguous: upstream's container is already 6 and only rises, so
+        // any upstream file carrying DTO 5 necessarily carries container >= 6. The pair
+        // (container 5, DTO 5) is permanently ForkId's.
         public const int ForkVersionBase = 1000;
 
         // Highest shared-lineage versions this mod can read. Container 6 is upstream's chunk envelope
