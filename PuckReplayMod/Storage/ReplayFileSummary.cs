@@ -56,6 +56,13 @@ namespace PuckReplayMod
 
     public class ReplaySummaryCache
     {
+        // Which mod wrote this cache. Both this fork and upstream store their summaries in the same
+        // folder under the same file names, and both key them on a CacheVersion counter they
+        // increment independently -- upstream is on 9, this fork on 7. Without a producer stamp a
+        // cache written by the other mod is indistinguishable from one of ours with a different
+        // version, which is how an upstream-written cache came to be read as "a newer format than
+        // this mod supports". A cache that does not carry OUR id is treated as absent and rebuilt.
+        public string Producer;
         public int CacheVersion = ReplayModConstants.ReplaySummaryCacheVersion;
         public string FileName;
         public long SizeBytes;

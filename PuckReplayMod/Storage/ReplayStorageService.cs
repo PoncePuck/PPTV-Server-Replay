@@ -797,6 +797,7 @@ namespace PuckReplayMod
                 List<ReplayTimelineEntrySummary> timelineEvents = ReplayTimelineIndexBuilder.Build(session, out goalCount, out markerCount, out gameSegments);
                 ReplaySummaryCache cache = new ReplaySummaryCache
                 {
+                    Producer = ReplayModConstants.SummaryCacheProducer,
                     FileName = file.Name,
                     SizeBytes = file.Length,
                     FileCreatedUtcTicks = file.CreationTimeUtc.Ticks,
@@ -876,6 +877,7 @@ namespace PuckReplayMod
 
             return new ReplaySummaryCache
             {
+                Producer = ReplayModConstants.SummaryCacheProducer,
                 FileName = file.Name,
                 SizeBytes = file.Length,
                 FileCreatedUtcTicks = file.CreationTimeUtc.Ticks,

@@ -140,6 +140,7 @@ namespace PuckReplayMod
 
             ReplaySummaryCache cache = new ReplaySummaryCache
             {
+                Producer = ReplayModConstants.SummaryCacheProducer,
                 FileName = summary.FileName,
                 SizeBytes = summary.SizeBytes,
                 FileCreatedUtcTicks = summary.FileCreatedUtcTicks,
@@ -340,8 +341,11 @@ namespace PuckReplayMod
             }
 
             ReplaySummaryCache cache = JsonConvert.DeserializeObject<ReplaySummaryCache>(File.ReadAllText(summaryPath));
-            if (cache == null)
+            if (cache == null || !IsOurSummaryCache(cache))
             {
+                // Written by upstream's Replay Mod (same folder, same file names, its own CacheVersion
+                // counter). Treated as no cache at all so the replay is indexed from the file itself;
+                // reading it would import a version number minted by a different mod.
                 return null;
             }
 
@@ -384,6 +388,16 @@ namespace PuckReplayMod
             };
         }
 
+        // The stamp is REQUIRED, not merely checked when present: upstream's caches carry no Producer
+        // field either, so accepting an unstamped cache as "ours by default" would let exactly the
+        // caches this exists to reject straight back through. Caches written before the stamp existed
+        // are therefore discarded and rebuilt once, which costs one background indexing pass.
+        private static bool IsOurSummaryCache(ReplaySummaryCache cache)
+        {
+            return cache != null &&
+                string.Equals(cache.Producer, ReplayModConstants.SummaryCacheProducer, StringComparison.Ordinal);
+        }
+
         private bool HasCurrentSummaryCache(FileInfo file, string summaryDirectory)
         {
             string summaryPath = GetSummaryPath(file.FullName, summaryDirectory);
@@ -395,7 +409,12 @@ namespace PuckReplayMod
             try
             {
                 ReplaySummaryCache cache = JsonConvert.DeserializeObject<ReplaySummaryCache>(File.ReadAllText(summaryPath));
-                return cache != null && cache.CacheVersion >= ReplayModConstants.ReplaySummaryCacheVersion;
+                // Producer first: upstream writes its summaries to the same folder under the same
+                // names, and its CacheVersion counter is independent of this one, so comparing
+                // versions across producers is meaningless.
+                return cache != null &&
+                    IsOurSummaryCache(cache) &&
+                    cache.CacheVersion >= ReplayModConstants.ReplaySummaryCacheVersion;
             }
             catch
             {

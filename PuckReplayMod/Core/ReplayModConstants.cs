@@ -76,8 +76,16 @@ namespace PuckReplayMod
         public const int MaxReadableForkContainerVersion = ForkVersionBase - 1;
         public const int MaxReadableForkDtoVersion = ForkVersionBase - 1;
 
-        // Local summary-cache key. It never leaves this machine, so it has no collision surface with
-        // upstream's (which is on 9) and deliberately does not follow the rule above.
+        // Stamped into caches and other local side files so they can be told apart from upstream's.
+        // Both mods write summaries into the same folder under the same file names and key them on a
+        // CacheVersion counter they mint independently, so the producer has to be recorded rather
+        // than inferred -- reading upstream's 9 as though it were on this fork's scale is exactly how
+        // readable replays came to be labelled UNSUPPORTED.
+        public const string SummaryCacheProducer = ForkId;
+
+        // Local summary-cache key, meaningful only alongside SummaryCacheProducer. It never leaves
+        // this machine, so it does not need the fork version namespace; a cache from any other
+        // producer is discarded and rebuilt rather than compared against this number.
         public const int ReplaySummaryCacheVersion = 7;
         // This fork's own manifest and Workshop item. Both previously pointed at the upstream mod
         // (JohnEaganFS/Replay-Mod, Workshop 3726818657), which meant the in-game update check read a

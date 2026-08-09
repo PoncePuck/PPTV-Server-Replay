@@ -804,8 +804,14 @@ namespace PuckReplayMod
                     ? ReplayFormatSupport.Current
                     : ReplayFormatSupport.Unsupported);
 
-            if (replay.SummaryCacheVersion > ReplayModConstants.ReplaySummaryCacheVersion ||
-                formatSupport == ReplayFormatSupport.Unsupported)
+            // Deliberately NOT gated on the summary cache version. The cache is a local, regenerable
+            // index -- it says nothing about whether the replay itself can be read, and treating a
+            // higher number as "newer than this mod supports" is what marked perfectly readable
+            // upstream replays UNSUPPORTED: upstream writes its summaries to the same folder with its
+            // own counter (9 against this fork's 7). A cache that is not ours is now discarded and
+            // rebuilt in ReplayFileReader, so a too-new one cannot reach here at all; if one somehow
+            // does, the right outcome is to re-index it, never to block playback.
+            if (formatSupport == ReplayFormatSupport.Unsupported)
             {
                 return new CompatibilityBadge(
                     "UNSUPPORTED",
