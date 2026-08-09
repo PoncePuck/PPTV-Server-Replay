@@ -1017,7 +1017,9 @@ namespace PuckReplayMod
             header.Magic = ReplayModConstants.ReplayMagic;
             header.FormatVersion = ReplayModConstants.ReplayDtoFormatVersion;
             header.ModVersion = string.IsNullOrEmpty(header.ModVersion) ? ReplayModConstants.ModVersion : header.ModVersion;
-            header.GameVersion = string.IsNullOrEmpty(header.GameVersion) ? ReplayModConstants.TargetGameVersion : header.GameVersion;
+            // GameVersion deliberately left as-is: the recovery manifest carries the build the
+            // recording was started on, and ReplayHeaderDto defaults it to the running build for
+            // anything older that never stored one.
             header.StartedUtcTicks = candidate.CreatedUtcTicks > 0L ? candidate.CreatedUtcTicks : DateTime.UtcNow.Ticks;
             header.EndedUtcTicks = candidate.LastWriteUtcTicks > 0L ? candidate.LastWriteUtcTicks : DateTime.UtcNow.Ticks;
             header.TickRate = candidate.TickRate > 0 ? candidate.TickRate : 30;

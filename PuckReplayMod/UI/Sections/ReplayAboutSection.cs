@@ -11,7 +11,7 @@ namespace PuckReplayMod
             parent.Add(ReplayUiTools.CreateNote("Version details, compatibility information, update checks, and latest release notes."));
 
             parent.Add(CreateInfoRow("Installed version", ReplayModConstants.ModVersion));
-            parent.Add(CreateInfoRow("Target Puck version", ReplayModConstants.TargetGameVersion));
+            parent.Add(CreateInfoRow("Puck version", GameVersionCompat.Describe() + " · supports " + ReplayModConstants.MinimumSupportedGameVersion + "+"));
             parent.Add(CreateInfoRow("Replay format", ReplayModConstants.ReplayBinaryMagic + " v" + ReplayModConstants.ReplayBinaryFormatVersion));
             parent.Add(CreateInfoRow("Replay data version", ReplayModConstants.ReplayDtoFormatVersion.ToString()));
             parent.Add(CreateInfoRow("Summary cache version", ReplayModConstants.ReplaySummaryCacheVersion.ToString()));

@@ -1,9 +1,14 @@
 {
-  "latestVersion": "0.1.5",
-  "minimumRecommendedVersion": "0.1.5",
-  "downloadUrl": "https://steamcommunity.com/sharedfiles/filedetails/?id=3726818657",
-  "notes": "- Added chunked replay writing to reduce end-of-match save hangs on larger recordings.\n- Added 30-second keyframes and faster seek paths for large timeline jumps.\n- Added lazy chunk loading so long replays can start playback and continue loading ranges as needed.\n- Added best-effort recovery tools for unfinished temp recordings after crashes or force closes.\n- Added an Advanced tester option to compare fast keyframe seeking against the fallback seek path.\n- Improved replay storage, loading, and seeking internals while preserving exact recorded replay data.",
+  "latestVersion": "0.1.6",
+  "minimumRecommendedVersion": "0.1.6",
+  "downloadUrl": "https://steamcommunity.com/sharedfiles/filedetails/?id=3759814919",
+  "notes": "- Updated Replay Mod for Puck 1213 while keeping support for 1153; one build runs on both.\n- Replay files are unchanged: same container, same event data, so existing replays still play and new ones stay readable by the same tools.\n- Recordings now stamp the Puck build they were made on instead of a fixed version.\n- Playback on 1213 is driven by the mod itself, since the game's own replay system was rebuilt; motion is now smoothed between recorded frames at any playback speed.\n- A Puck update that moves a single hook now disables just that feature and says so in the log, instead of stopping the whole mod from loading.\n- Fixed lazily loaded parts of a long replay being added twice, which could produce duplicate players or pucks after seeking.",
   "releases": [
+    {
+      "version": "0.1.6",
+      "date": "2026-08-08",
+      "notes": "- Updated Replay Mod for Puck 1213 while keeping support for 1153; one build runs on both.\n- Replay files are unchanged: same container, same event data, so existing replays still play and new ones stay readable by the same tools.\n- Recordings now stamp the Puck build they were made on instead of a fixed version.\n- Playback on 1213 is driven by the mod itself, since the game's own replay system was rebuilt; motion is now smoothed between recorded frames at any playback speed.\n- A Puck update that moves a single hook now disables just that feature and says so in the log, instead of stopping the whole mod from loading.\n- Fixed lazily loaded parts of a long replay being added twice, which could produce duplicate players or pucks after seeking."
+    },
     {
       "version": "0.1.5",
       "date": "2026-05-23",

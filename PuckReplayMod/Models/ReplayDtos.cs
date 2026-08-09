@@ -20,7 +20,9 @@ namespace PuckReplayMod
         public string Magic = ReplayModConstants.ReplayMagic;
         public int FormatVersion = ReplayModConstants.ReplayDtoFormatVersion;
         public string ModVersion = ReplayModConstants.ModVersion;
-        public string GameVersion = ReplayModConstants.TargetGameVersion;
+        // The Puck build that produced the recording, detected at runtime. Purely informational:
+        // it is a length-prefixed string in the header, so its value never moves an offset.
+        public string GameVersion = GameVersionCompat.BuildNumberString;
         public string ServerName = "Unknown Server";
         public string RecordedBy = "Unknown Player";
         public long StartedUtcTicks;

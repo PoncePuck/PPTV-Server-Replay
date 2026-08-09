@@ -3,10 +3,19 @@
   <PropertyGroup>
     <TargetFramework>net4.8</TargetFramework>
     <AssemblyName>PuckReplayMod</AssemblyName>
+    <!-- Which Puck game assemblies to compile against. The shipped artifact is always the
+         libs_1153 build: the legacy playback engine needs types B1213 deleted, and binding
+         against the live release makes it impossible to accidentally take a B1213-only
+         dependency. `dotnet build -p:PuckLibs=libs_1213` is a compile-only gate proving the
+         shared and modern paths still resolve on the newer build. -->
+    <PuckLibs Condition="'$(PuckLibs)' == ''">libs_1153</PuckLibs>
+    <!-- Set only for the shipping build, which is the one that can see the pre-B1213 replay types
+         the legacy playback engine is written against. -->
+    <DefineConstants Condition="'$(PuckLibs)' == 'libs_1153'">$(DefineConstants);PUCK_LEGACY_REPLAY</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
-    <Libs Include="libs_1153\*.dll" Exclude="libs_1153\System.*.dll" />
+    <Libs Include="$(PuckLibs)\*.dll" Exclude="$(PuckLibs)\System.*.dll" />
 
     <Reference Include="@(Libs)">
       <HintPath>%(Libs.FullPath)</HintPath>
@@ -14,10 +23,30 @@
     </Reference>
   </ItemGroup>
 
+  <!-- Legacy-only sources: they name replay types that exist solely in B1153. They are
+       compiled into the shipped DLL but are unreachable at runtime on newer builds (see
+       ReplayEngineFactory), so the B1213 compile gate skips them. -->
+  <ItemGroup Condition="'$(PuckLibs)' != 'libs_1153'">
+    <Compile Remove="PuckReplayMod\Playback\LegacyReplayEngine.cs" />
+    <Compile Remove="PuckReplayMod\Playback\NativeReplayEventConverter.cs" />
+    <Compile Remove="PuckReplayMod\Playback\ReplayPlaybackRuntime.cs" />
+    <Compile Remove="PuckReplayMod\Patches\LegacyReplayPlayerPatches.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <EmbeddedResource Include="PuckReplayMod\Assets\*.svg">
       <LogicalName>PuckReplayMod.Assets.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- The B1213 compile gate builds into obj_1213/ + bin_1213/, and the SDK only auto-excludes
+       the *active* intermediate folder from the default globs. Exclude both explicitly so the
+       two builds never pick up each other's generated AssemblyInfo. -->
+  <ItemGroup>
+    <Compile Remove="obj/**/*.cs" />
+    <Compile Remove="bin/**/*.cs" />
+    <Compile Remove="obj_1213/**/*.cs" />
+    <Compile Remove="bin_1213/**/*.cs" />
   </ItemGroup>
 
   <!-- Exclude decompiled game source from compilation. Keep it as None so it remains visible in IDE. -->
@@ -28,7 +57,9 @@
     <None Include="other_mods_src\**\*.cs" />
   </ItemGroup>
 
-  <Target Name="PostBuildMoveDll" AfterTargets="Build">
+  <!-- Only the shipped (libs_1153) build is deployed; the B1213 compile gate must not
+       overwrite a real install with a compile-only artifact. -->
+  <Target Name="PostBuildMoveDll" AfterTargets="Build" Condition="'$(PuckLibs)' == 'libs_1153'">
     <!-- Deploy targets across machines. A target is only used when its Parent folder
          already exists (i.e. Puck / the workshop tool is installed there), so a missing
          drive or Steam library never fails the build. -->

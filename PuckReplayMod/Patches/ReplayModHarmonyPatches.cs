@@ -471,124 +471,6 @@ namespace PuckReplayMod
         }
     }
 
-    [HarmonyPatch(typeof(ReplayPlayer), "Update")]
-    public static class ReplayPlayerControlledPlaybackUpdatePatch
-    {
-        [HarmonyPrefix]
-        public static bool Prefix(ReplayPlayer __instance)
-        {
-            return !ReplayPlaybackRuntime.TryUpdateControlledReplay(__instance);
-        }
-    }
-
-    [HarmonyPatch(typeof(ReplayPlayer), "Server_ReplayEvent")]
-    public static class ReplayPlayerInputReplayEventPatch
-    {
-        private static readonly FieldInfo ReplayPuckNetworkObjectIdMapField = AccessTools.Field(typeof(ReplayPlayer), "replayPuckNetworkObjectIdMap");
-
-        [HarmonyPrefix]
-        public static bool Prefix(ReplayPlayer __instance, string eventName, object eventData)
-        {
-            if (ReplayPlaybackRuntime.ShouldApplyEventsInstantly(__instance) && TryApplyMoveEventInstantly(__instance, eventName, eventData))
-            {
-                return false;
-            }
-
-            if (eventName != "PlayerInput" || !(eventData is ReplayPlayerInput))
-            {
-                return true;
-            }
-
-            ReplayPlayerInput replayPlayerInput = (ReplayPlayerInput)eventData;
-            Player replayPlayer = MonoBehaviourSingleton<PlayerManager>.Instance != null
-                ? MonoBehaviourSingleton<PlayerManager>.Instance.GetReplayPlayerByClientId(replayPlayerInput.OwnerClientId)
-                : null;
-            if (replayPlayer != null && replayPlayer.PlayerInput != null)
-            {
-                NativeReplayPlaybackService.ApplyPlayerInput(replayPlayer.PlayerInput, replayPlayerInput);
-            }
-
-            return false;
-        }
-
-        private static bool TryApplyMoveEventInstantly(ReplayPlayer replayPlayer, string eventName, object eventData)
-        {
-            if (eventName == "PlayerBodyMove" && eventData is ReplayPlayerBodyMove)
-            {
-                ReplayPlayerBodyMove move = (ReplayPlayerBodyMove)eventData;
-                Player player = MonoBehaviourSingleton<PlayerManager>.Instance != null
-                    ? MonoBehaviourSingleton<PlayerManager>.Instance.GetReplayPlayerByClientId(move.OwnerClientId)
-                    : null;
-                if (player == null || player.PlayerBody == null)
-                {
-                    return true;
-                }
-
-                player.PlayerBody.transform.DOKill(false);
-                NativeReplayPlaybackService.ApplyTransformAndRigidbody(player.PlayerBody.transform, player.PlayerBody.Rigidbody, move.Position, move.Rotation);
-                player.PlayerBody.Stamina.Value = move.Stamina;
-                player.PlayerBody.Speed.Value = move.Speed;
-                player.PlayerBody.IsSprinting.Value = move.IsSprinting;
-                player.PlayerBody.IsSliding.Value = move.IsSliding;
-                player.PlayerBody.IsStopping.Value = move.IsStopping;
-                player.PlayerBody.IsExtendedLeft.Value = move.IsExtendedLeft;
-                player.PlayerBody.IsExtendedRight.Value = move.IsExtendedRight;
-                return true;
-            }
-
-            if (eventName == "StickMove" && eventData is ReplayStickMove)
-            {
-                ReplayStickMove move = (ReplayStickMove)eventData;
-                Player player = MonoBehaviourSingleton<PlayerManager>.Instance != null
-                    ? MonoBehaviourSingleton<PlayerManager>.Instance.GetReplayPlayerByClientId(move.OwnerClientId)
-                    : null;
-                if (player == null || player.Stick == null)
-                {
-                    return true;
-                }
-
-                player.Stick.transform.DOKill(false);
-                NativeReplayPlaybackService.ApplyTransformAndRigidbody(player.Stick.transform, player.Stick.Rigidbody, move.Position, move.Rotation);
-                return true;
-            }
-
-            if (eventName == "PuckMove" && eventData is ReplayPuckMove)
-            {
-                ReplayPuckMove move = (ReplayPuckMove)eventData;
-                Puck puck = GetReplayPuck(replayPlayer, move.NetworkObjectId);
-                if (puck == null)
-                {
-                    return true;
-                }
-
-                puck.transform.DOKill(false);
-                NativeReplayPlaybackService.ApplyTransformAndRigidbody(puck.transform, puck.Rigidbody, move.Position, move.Rotation);
-                return true;
-            }
-
-            return false;
-        }
-
-        private static Puck GetReplayPuck(ReplayPlayer replayPlayer, ulong originalNetworkObjectId)
-        {
-            if (replayPlayer == null || ReplayPuckNetworkObjectIdMapField == null || MonoBehaviourSingleton<PuckManager>.Instance == null)
-            {
-                return null;
-            }
-
-            Dictionary<ulong, ulong> puckIdMap = ReplayPuckNetworkObjectIdMapField.GetValue(replayPlayer) as Dictionary<ulong, ulong>;
-            if (puckIdMap == null)
-            {
-                return null;
-            }
-
-            ulong replayNetworkObjectId;
-            return puckIdMap.TryGetValue(originalNetworkObjectId, out replayNetworkObjectId)
-                ? MonoBehaviourSingleton<PuckManager>.Instance.GetReplayPuckByNetworkObjectId(replayNetworkObjectId)
-                : null;
-        }
-    }
-
     [HarmonyPatch(typeof(PlayerInput), "Update")]
     public static class ReplayPlayerInputUpdateDuringPlaybackPatch
     {
@@ -609,8 +491,12 @@ namespace PuckReplayMod
         }
     }
 
-    [HarmonyPatch(typeof(SpectatorCamera), "OnTick")]
-    public static class SpectatorCameraReplayUiInputPatch
+    // The spectator camera's per-frame hook is `public override void OnTick(float deltaTime)` up to
+    // B1153 and `private void Update()` from B1213, where BaseCamera.OnTick was removed and each
+    // camera drives itself. Harmony binds prefix arguments by name against the original's
+    // signature and throws when a name is absent, so one patch class cannot cover both -- hence
+    // two thin classes over this shared body, each selecting itself with Prepare().
+    internal static class SpectatorCameraReplayCamera
     {
         private static readonly FieldInfo MovementSpeedField = AccessTools.Field(typeof(SpectatorCamera), "movementSpeed");
         private static readonly FieldInfo PositionSmoothTimeField = AccessTools.Field(typeof(SpectatorCamera), "positionSmoothTime");
@@ -624,8 +510,9 @@ namespace PuckReplayMod
         private static readonly FieldInfo TargetPitchField = AccessTools.Field(typeof(SpectatorCamera), "targetPitch");
         private static readonly FieldInfo TargetYawField = AccessTools.Field(typeof(SpectatorCamera), "targetYaw");
 
-        [HarmonyPrefix]
-        public static bool Prefix(SpectatorCamera __instance, float deltaTime)
+        // Returns false when the mod has taken the camera over for this frame, which the two patch
+        // classes below translate into "skip the original".
+        internal static bool Apply(SpectatorCamera __instance, float deltaTime)
         {
             if (ReplayInputBlocker.TryApplyReplayPovCamera(__instance, deltaTime))
             {
@@ -710,6 +597,54 @@ namespace PuckReplayMod
             object value = field.GetValue(camera);
             return value is Vector3 ? (Vector3)value : Vector3.zero;
         }
+
+        internal static MethodBase FindOnTick()
+        {
+            return AccessTools.Method(typeof(SpectatorCamera), "OnTick", new[] { typeof(float) });
+        }
+    }
+
+    [HarmonyPatch]
+    public static class SpectatorCameraOnTickPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return SpectatorCameraReplayCamera.FindOnTick();
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        [HarmonyPrefix]
+        public static bool Prefix(SpectatorCamera __instance, float deltaTime)
+        {
+            return SpectatorCameraReplayCamera.Apply(__instance, deltaTime);
+        }
+    }
+
+    [HarmonyPatch]
+    public static class SpectatorCameraUpdatePatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(SpectatorCamera), "Update");
+        }
+
+        public static bool Prepare()
+        {
+            // Only when OnTick is gone, so the two never both apply on a build that has both.
+            return SpectatorCameraReplayCamera.FindOnTick() == null && TargetMethod() != null;
+        }
+
+        [HarmonyPrefix]
+        public static bool Prefix(SpectatorCamera __instance)
+        {
+            // B1213's Update() opens with `float deltaTime = Time.deltaTime;` and feeds it to the
+            // same SmoothDamp/Lerp maths, so this is the value the original would have used.
+            return SpectatorCameraReplayCamera.Apply(__instance, Time.deltaTime);
+        }
     }
 
     internal static class ReplayInputBlocker
@@ -736,6 +671,17 @@ namespace PuckReplayMod
             }
 
             return player.IsReplay == null || !player.IsReplay.Value;
+        }
+
+        // Asked through the playback service rather than the legacy runtime directly: on newer
+        // Puck builds the mod drives playback itself and ReplayPlaybackRuntime is not in play.
+        public static bool IsPlaybackPaused()
+        {
+            ReplayModController instance = ReplayModController.Instance;
+            return instance != null &&
+                instance.Playback != null &&
+                instance.Playback.IsPlaybackActive &&
+                instance.Playback.IsPaused;
         }
 
         public static bool IsPlaybackActive()
@@ -802,7 +748,7 @@ namespace PuckReplayMod
 
         public static bool IsPausedReplayPlayerBodyDuringPlayback(PlayerBody playerBody)
         {
-            if (!IsPlaybackActive() || !ReplayPlaybackRuntime.IsPaused || playerBody == null)
+            if (!IsPlaybackPaused() || playerBody == null)
             {
                 return false;
             }
@@ -815,8 +761,7 @@ namespace PuckReplayMod
 
         public static bool IsPausedReplayPuckDuringPlayback(Puck puck)
         {
-            return IsPlaybackActive() &&
-                ReplayPlaybackRuntime.IsPaused &&
+            return IsPlaybackPaused() &&
                 puck != null &&
                 puck.IsReplay != null &&
                 puck.IsReplay.Value;
@@ -824,7 +769,7 @@ namespace PuckReplayMod
 
         public static bool IsPausedReplayStickPositionerDuringPlayback(StickPositioner stickPositioner)
         {
-            if (!IsPlaybackActive() || !ReplayPlaybackRuntime.IsPaused || stickPositioner == null)
+            if (!IsPlaybackPaused() || stickPositioner == null)
             {
                 return false;
             }

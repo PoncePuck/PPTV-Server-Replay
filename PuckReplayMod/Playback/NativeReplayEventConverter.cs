@@ -148,7 +148,7 @@ namespace PuckReplayMod
 
             foreach (StickSnapshotPayload stick in snapshot.Sticks)
             {
-                this.EnsureStickSpawned(eventMap, tick, stick.OwnerClientId, ToVector3(stick.Position), ToQuaternion(stick.Rotation));
+                this.EnsureStickSpawned(eventMap, tick, stick.OwnerClientId, ReplayPayloadConversions.ToVector3(stick.Position), ReplayPayloadConversions.ToQuaternion(stick.Rotation));
             }
 
             if (snapshot.PlayerInputs != null)
@@ -163,12 +163,12 @@ namespace PuckReplayMod
             {
                 this.TrackPlayer(body.Player);
                 this.EnsurePlayerSpawned(eventMap, tick, this.GetOrCreatePlayer(body.OwnerClientId));
-                this.EnsureBodySpawned(eventMap, tick, body.OwnerClientId, ToVector3(body.Position), ToQuaternion(body.Rotation));
+                this.EnsureBodySpawned(eventMap, tick, body.OwnerClientId, ReplayPayloadConversions.ToVector3(body.Position), ReplayPayloadConversions.ToQuaternion(body.Rotation));
             }
 
             foreach (PuckSnapshotPayload puck in snapshot.Pucks)
             {
-                this.EnsurePuckSpawned(eventMap, tick, puck.NetworkObjectId, ToVector3(puck.Position), ToQuaternion(puck.Rotation));
+                this.EnsurePuckSpawned(eventMap, tick, puck.NetworkObjectId, ReplayPayloadConversions.ToVector3(puck.Position), ReplayPayloadConversions.ToQuaternion(puck.Rotation));
             }
         }
 
@@ -181,8 +181,8 @@ namespace PuckReplayMod
 
             foreach (PlayerBodyTransformPayload body in frame.PlayerBodies)
             {
-                Vector3 position = ToVector3(body.Position);
-                Quaternion rotation = ToQuaternion(body.Rotation);
+                Vector3 position = ReplayPayloadConversions.ToVector3(body.Position);
+                Quaternion rotation = ReplayPayloadConversions.ToQuaternion(body.Rotation);
                 this.EnsurePlayerSpawned(eventMap, tick, this.GetOrCreatePlayer(body.OwnerClientId));
                 this.EnsureBodySpawned(eventMap, tick, body.OwnerClientId, position, rotation);
                 this.Add(eventMap, tick, "PlayerBodyMove", new ReplayPlayerBodyMove
@@ -203,8 +203,8 @@ namespace PuckReplayMod
 
             foreach (StickTransformPayload stick in frame.Sticks)
             {
-                Vector3 position = ToVector3(stick.Position);
-                Quaternion rotation = ToQuaternion(stick.Rotation);
+                Vector3 position = ReplayPayloadConversions.ToVector3(stick.Position);
+                Quaternion rotation = ReplayPayloadConversions.ToQuaternion(stick.Rotation);
                 this.EnsurePlayerSpawned(eventMap, tick, this.GetOrCreatePlayer(stick.OwnerClientId));
                 this.EnsureStickSpawned(eventMap, tick, stick.OwnerClientId, position, rotation);
                 this.Add(eventMap, tick, "StickMove", new ReplayStickMove
@@ -218,8 +218,8 @@ namespace PuckReplayMod
 
             foreach (PuckTransformPayload puck in frame.Pucks)
             {
-                Vector3 position = ToVector3(puck.Position);
-                Quaternion rotation = ToQuaternion(puck.Rotation);
+                Vector3 position = ReplayPayloadConversions.ToVector3(puck.Position);
+                Quaternion rotation = ReplayPayloadConversions.ToQuaternion(puck.Rotation);
                 this.EnsurePuckSpawned(eventMap, tick, puck.NetworkObjectId, position, rotation);
                 this.Add(eventMap, tick, "PuckMove", new ReplayPuckMove
                 {
@@ -284,7 +284,7 @@ namespace PuckReplayMod
             }
 
             this.EnsurePlayerSpawned(eventMap, tick, this.GetOrCreatePlayer(payload.OwnerClientId));
-            this.EnsureBodySpawned(eventMap, tick, payload.OwnerClientId, ToVector3(payload.Position), ToQuaternion(payload.Rotation));
+            this.EnsureBodySpawned(eventMap, tick, payload.OwnerClientId, ReplayPayloadConversions.ToVector3(payload.Position), ReplayPayloadConversions.ToQuaternion(payload.Rotation));
         }
 
         private void ConvertPlayerBodyDespawned(SortedList<int, List<ValueTuple<string, object>>> eventMap, int tick, BodyLifecyclePayload payload)
@@ -326,7 +326,7 @@ namespace PuckReplayMod
             }
 
             this.EnsurePlayerSpawned(eventMap, tick, this.GetOrCreatePlayer(payload.OwnerClientId));
-            this.EnsureStickSpawned(eventMap, tick, payload.OwnerClientId, ToVector3(payload.Position), ToQuaternion(payload.Rotation));
+            this.EnsureStickSpawned(eventMap, tick, payload.OwnerClientId, ReplayPayloadConversions.ToVector3(payload.Position), ReplayPayloadConversions.ToQuaternion(payload.Rotation));
         }
 
         private void ConvertStickDespawned(SortedList<int, List<ValueTuple<string, object>>> eventMap, int tick, StickSnapshotPayload payload)
@@ -355,7 +355,7 @@ namespace PuckReplayMod
                 return;
             }
 
-            this.EnsurePuckSpawned(eventMap, tick, payload.NetworkObjectId, ToVector3(payload.Position), ToQuaternion(payload.Rotation));
+            this.EnsurePuckSpawned(eventMap, tick, payload.NetworkObjectId, ReplayPayloadConversions.ToVector3(payload.Position), ReplayPayloadConversions.ToQuaternion(payload.Rotation));
         }
 
         private void ConvertPuckDespawned(SortedList<int, List<ValueTuple<string, object>>> eventMap, int tick, PuckLifecyclePayload payload)
@@ -382,9 +382,9 @@ namespace PuckReplayMod
             this.Add(eventMap, tick, "PlayerSpawned", new ReplayPlayerSpawned
             {
                 OwnerClientId = player.OwnerClientId,
-                GameState = BuildGameState(player),
-                CustomizationState = BuildCustomizationState(player),
-                Handedness = ParseEnum(player.Handedness, PlayerHandedness.Right),
+                GameState = ReplayPayloadConversions.BuildGameState(player),
+                CustomizationState = ReplayPayloadConversions.BuildCustomizationState(player),
+                Handedness = ReplayPayloadConversions.ParseEnum(player.Handedness, PlayerHandedness.Right),
                 SteamId = ToFixedString(player.SteamId),
                 Username = ToFixedString(player.Username),
                 Number = player.Number,
@@ -409,8 +409,8 @@ namespace PuckReplayMod
                 OwnerClientId = ownerClientId,
                 Position = position,
                 Rotation = rotation,
-                GameState = BuildGameState(player),
-                CustomizationState = BuildCustomizationState(player),
+                GameState = ReplayPayloadConversions.BuildGameState(player),
+                CustomizationState = ReplayPayloadConversions.BuildCustomizationState(player),
                 Username = ToFixedString(player.Username),
                 Number = player.Number
             });
@@ -505,101 +505,16 @@ namespace PuckReplayMod
             this.Add(eventMap, tick, "PlayerInput", new ReplayPlayerInput
             {
                 OwnerClientId = input.OwnerClientId,
-                LookAngleInput = ToVector2(input.LookAngleInput),
+                LookAngleInput = ReplayPayloadConversions.ToVector2(input.LookAngleInput),
                 BladeAngleInput = input.BladeAngleInput,
                 TrackInput = input.TrackInput,
                 LookInput = input.LookInput
             });
         }
 
-        private static PlayerGameState BuildGameState(PlayerSnapshotPayload player)
-        {
-            PlayerPhase phase = ParseEnum(player != null ? player.Phase : null, PlayerPhase.Play);
-            PlayerTeam team = ParseEnum(player != null ? player.Team : null, PlayerTeam.Spectator);
-            PlayerRole role = ParseEnum(player != null ? player.Role : null, PlayerRole.Attacker);
-            if (phase == PlayerPhase.None || phase == PlayerPhase.TeamSelect || phase == PlayerPhase.PositionSelect)
-            {
-                phase = PlayerPhase.Play;
-            }
-
-            if (role == PlayerRole.None)
-            {
-                role = PlayerRole.Attacker;
-            }
-
-            return new PlayerGameState
-            {
-                Phase = phase,
-                Team = team,
-                Role = role
-            };
-        }
-
-        private static PlayerCustomizationState BuildCustomizationState(PlayerSnapshotPayload player)
-        {
-            PlayerCustomizationPayload customization = player != null ? player.Customization : null;
-            if (customization == null)
-            {
-                return default(PlayerCustomizationState);
-            }
-
-            return new PlayerCustomizationState
-            {
-                FlagID = customization.FlagID,
-                HeadgearIDBlueAttacker = customization.HeadgearIDBlueAttacker,
-                HeadgearIDRedAttacker = customization.HeadgearIDRedAttacker,
-                HeadgearIDBlueGoalie = customization.HeadgearIDBlueGoalie,
-                HeadgearIDRedGoalie = customization.HeadgearIDRedGoalie,
-                MustacheID = customization.MustacheID,
-                BeardID = customization.BeardID,
-                JerseyIDBlueAttacker = customization.JerseyIDBlueAttacker,
-                JerseyIDRedAttacker = customization.JerseyIDRedAttacker,
-                JerseyIDBlueGoalie = customization.JerseyIDBlueGoalie,
-                JerseyIDRedGoalie = customization.JerseyIDRedGoalie,
-                StickSkinIDBlueAttacker = customization.StickSkinIDBlueAttacker,
-                StickSkinIDRedAttacker = customization.StickSkinIDRedAttacker,
-                StickSkinIDBlueGoalie = customization.StickSkinIDBlueGoalie,
-                StickSkinIDRedGoalie = customization.StickSkinIDRedGoalie,
-                StickShaftTapeIDBlueAttacker = customization.StickShaftTapeIDBlueAttacker,
-                StickShaftTapeIDRedAttacker = customization.StickShaftTapeIDRedAttacker,
-                StickShaftTapeIDBlueGoalie = customization.StickShaftTapeIDBlueGoalie,
-                StickShaftTapeIDRedGoalie = customization.StickShaftTapeIDRedGoalie,
-                StickBladeTapeIDBlueAttacker = customization.StickBladeTapeIDBlueAttacker,
-                StickBladeTapeIDRedAttacker = customization.StickBladeTapeIDRedAttacker,
-                StickBladeTapeIDBlueGoalie = customization.StickBladeTapeIDBlueGoalie,
-                StickBladeTapeIDRedGoalie = customization.StickBladeTapeIDRedGoalie
-            };
-        }
-
-        private static T ParseEnum<T>(string value, T fallback) where T : struct
-        {
-            T parsed;
-            if (!string.IsNullOrEmpty(value) && Enum.TryParse(value, true, out parsed))
-            {
-                return parsed;
-            }
-
-            return fallback;
-        }
-
         private static FixedString32Bytes ToFixedString(string value)
         {
             return new FixedString32Bytes(value ?? string.Empty);
-        }
-
-        private static Vector3 ToVector3(Vector3Dto dto)
-        {
-            return dto == null ? Vector3.zero : new Vector3(dto.X, dto.Y, dto.Z);
-        }
-
-        private static Vector2 ToVector2(Vector2Dto dto)
-        {
-            return dto == null ? Vector2.zero : new Vector2(dto.X, dto.Y);
-        }
-
-        private static Quaternion ToQuaternion(QuaternionDto dto)
-        {
-            return dto == null ? Quaternion.identity : new Quaternion(dto.X, dto.Y, dto.Z, dto.W);
         }
 
         private static int GetTick(ReplayEventDto replayEvent)
@@ -609,32 +524,7 @@ namespace PuckReplayMod
 
         private static int GetEventPriority(ReplayEventDto replayEvent)
         {
-            string type = replayEvent != null ? replayEvent.Type : null;
-            switch (type)
-            {
-                case "InitialSnapshot":
-                    return 0;
-                case "PlayerSpawned":
-                    return 1;
-                case "PlayerState":
-                    return 2;
-                case "PlayerBodyDespawned":
-                    return 3;
-                case "StickDespawned":
-                    return 4;
-                case "PlayerBodySpawned":
-                    return 5;
-                case "StickSpawned":
-                    return 6;
-                case "PuckDespawned":
-                    return 7;
-                case "PuckSpawned":
-                    return 8;
-                case "TransformFrame":
-                    return 20;
-                default:
-                    return 10;
-            }
+            return ReplayPayloadConversions.GetEventPriority(replayEvent != null ? replayEvent.Type : null);
         }
     }
 }
