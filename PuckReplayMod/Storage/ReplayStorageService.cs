@@ -910,6 +910,10 @@ namespace PuckReplayMod
             };
         }
 
+        // Deliberately hardcoded to the container-5 chunk layout (20-byte header, uncompressed
+        // payload, no delta encoding): this only ever scans .chunks.tmp files produced by this mod's
+        // own writer, never a foreign replay, so it is correct exactly as long as ReplayModConstants
+        // .ReplayBinaryFormatVersion is 5. Changing what this mod writes means changing this too.
         private bool TryReadRecoveryCandidate(FileInfo file, out ReplayRecoveryCandidate candidate, out List<ReplayRecoveryChunk> chunks, out ReplayRecoveryManifest manifest)
         {
             candidate = null;

@@ -64,7 +64,16 @@ namespace PuckReplayMod
         public int LastTick;
         public int EventCount;
         public long Offset;
+        // Header-inclusive: 20 + payload for container 1-5, 36 + StoredLength for container 6.
         public int Length;
+
+        // Container 6 (upstream) only. For older containers the reader back-fills these so every
+        // consumer sees one shape: payload stored verbatim, no compression, no encoding, no checksum.
+        public int CompressionMode;
+        public int EncodingMode;
+        public int StoredLength;
+        public int UncompressedLength;
+        public uint Checksum;
     }
 
     [Serializable]

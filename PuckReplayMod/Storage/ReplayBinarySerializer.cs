@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 
 namespace PuckReplayMod
@@ -29,7 +30,46 @@ namespace PuckReplayMod
         internal const string IndexMagic = "RIDX";
         internal const string FooterMagic = "RFT1";
         private const int ChunkedFormatVersion = 5;
+        // Container 6 is upstream's (JohnEaganFS/Replay-Mod) chunk envelope: the index entry and the
+        // chunk header carry compression/encoding/length/checksum fields, and the payload may be
+        // DEFLATE-compressed and/or delta-encoded. This mod reads it but never writes it.
+        private const int ChunkEnvelopeFormatVersion = 6;
+        private const int ChunkCompressionNone = 0;
+        private const int ChunkCompressionDeflate = 1;
+        private const int ChunkEncodingRawEvents = 0;
+        private const int ChunkEncodingDeltaTransformFramesV1 = 1;
+        private const int ChunkHeaderV5Size = 20;
+        private const int ChunkHeaderV6Size = 36;
+        // A sanity ceiling on a single chunk's inflated size, orders of magnitude above anything
+        // either mod produces (real upstream chunks are tens of kilobytes). It exists so a corrupt or
+        // hostile header cannot turn background library indexing into a multi-gigabyte allocation.
+        private const int MaxChunkUncompressedLength = 64 * 1024 * 1024;
         private const int FooterSize = 16;
+
+        // Delta transform-frame masks, matching upstream's ReplayBinarySerializer exactly. Inside a
+        // delta-encoded chunk only event kind 2 uses this layout; every other event is written
+        // normally, so the framing (tick / kind / hasPayload) is unchanged.
+        private const ushort BodyDeltaPosition = 1 << 0;
+        private const ushort BodyDeltaRotation = 1 << 1;
+        private const ushort BodyDeltaStamina = 1 << 2;
+        private const ushort BodyDeltaSpeed = 1 << 3;
+        private const ushort BodyDeltaIsSprinting = 1 << 4;
+        private const ushort BodyDeltaIsSliding = 1 << 5;
+        private const ushort BodyDeltaIsStopping = 1 << 6;
+        private const ushort BodyDeltaIsExtendedLeft = 1 << 7;
+        private const ushort BodyDeltaIsExtendedRight = 1 << 8;
+        private const ushort BodyDeltaFullMask = BodyDeltaPosition | BodyDeltaRotation | BodyDeltaStamina | BodyDeltaSpeed |
+            BodyDeltaIsSprinting | BodyDeltaIsSliding | BodyDeltaIsStopping | BodyDeltaIsExtendedLeft | BodyDeltaIsExtendedRight;
+        private const byte SimpleTransformDeltaPosition = 1 << 0;
+        private const byte SimpleTransformDeltaRotation = 1 << 1;
+        private const byte SimpleTransformDeltaFullMask = SimpleTransformDeltaPosition | SimpleTransformDeltaRotation;
+        private const byte InputDeltaLookAngle = 1 << 0;
+        private const byte InputDeltaBladeAngle = 1 << 1;
+        private const byte InputDeltaTrackInput = 1 << 2;
+        private const byte InputDeltaLookInput = 1 << 3;
+        private const byte InputDeltaFullMask = InputDeltaLookAngle | InputDeltaBladeAngle | InputDeltaTrackInput | InputDeltaLookInput;
+
+        private static readonly uint[] Crc32Table = CreateCrc32Table();
 
         public static bool IsBinaryReplay(string filePath)
         {
@@ -541,7 +581,38 @@ namespace PuckReplayMod
                     Offset = reader.ReadInt64(),
                     Length = reader.ReadInt32()
                 };
+                if (ReplayFormatVersions.UsesChunkEnvelope(containerVersion))
+                {
+                    entry.CompressionMode = reader.ReadInt32();
+                    entry.EncodingMode = reader.ReadInt32();
+                    entry.StoredLength = reader.ReadInt32();
+                    entry.UncompressedLength = reader.ReadInt32();
+                    entry.Checksum = reader.ReadUInt32();
+                }
+                else
+                {
+                    // Back-filled so the rest of the reader sees one uniform entry shape.
+                    entry.CompressionMode = ChunkCompressionNone;
+                    entry.EncodingMode = ChunkEncodingRawEvents;
+                    entry.StoredLength = Math.Max(0, entry.Length - ChunkHeaderV5Size);
+                    entry.UncompressedLength = entry.StoredLength;
+                    entry.Checksum = 0u;
+                }
+
                 if (entry.EventCount < 0 || entry.Offset < 0L || entry.Length < 0)
+                {
+                    throw new InvalidDataException("Chunked replay index entry is invalid.");
+                }
+
+                // Container 6 only. The envelope fields size a heap buffer and drive a decompressor,
+                // so they are checked for self-consistency first; upstream's invariant is that Length
+                // is exactly the 36-byte header plus StoredLength. The container 1-5 checks above are
+                // left untouched so that nothing which loads today stops loading.
+                if (ReplayFormatVersions.UsesChunkEnvelope(containerVersion) &&
+                    (entry.StoredLength < 0 || entry.UncompressedLength < 0 ||
+                        entry.UncompressedLength > MaxChunkUncompressedLength ||
+                        entry.Length < ChunkHeaderV6Size || entry.Length - ChunkHeaderV6Size < entry.StoredLength ||
+                        entry.Offset + entry.Length > stream.Length))
                 {
                     throw new InvalidDataException("Chunked replay index entry is invalid.");
                 }
@@ -554,37 +625,21 @@ namespace PuckReplayMod
 
         private static void ReadChunkEvents(BinaryReader reader, int containerVersion, ReplayChunkIndexEntry chunk, List<ReplayEventDto> events, int startTick, int endTick)
         {
-            Stream stream = reader.BaseStream;
-            stream.Seek(chunk.Offset, SeekOrigin.Begin);
-            string chunkMagic = ReadFourCharacterCode(reader);
-            if (chunkMagic != ChunkMagic)
+            ForEachChunkEvent(reader, containerVersion, chunk, delegate(ReplayEventDto replayEvent)
             {
-                throw new InvalidDataException("Replay chunk magic is invalid.");
-            }
-
-            int firstTick = reader.ReadInt32();
-            int lastTick = reader.ReadInt32();
-            int eventCount = reader.ReadInt32();
-            int payloadLength = reader.ReadInt32();
-            if (eventCount != chunk.EventCount || firstTick != chunk.FirstTick || lastTick != chunk.LastTick || payloadLength < 0)
-            {
-                throw new InvalidDataException("Replay chunk header does not match its index.");
-            }
-
-            long payloadEnd = stream.Position + payloadLength;
-            for (int eventIndex = 0; eventIndex < eventCount; eventIndex++)
-            {
-                ReplayEventDto replayEvent = ReadEvent(reader, containerVersion);
                 if (replayEvent.Tick >= startTick && replayEvent.Tick <= endTick)
                 {
                     events.Add(replayEvent);
                 }
-            }
-
-            stream.Seek(payloadEnd, SeekOrigin.Begin);
+            });
         }
 
         private static void StreamChunkEvents(BinaryReader reader, int containerVersion, ReplayChunkIndexEntry chunk, Action<ReplayEventDto> visit)
+        {
+            ForEachChunkEvent(reader, containerVersion, chunk, visit);
+        }
+
+        private static void ForEachChunkEvent(BinaryReader reader, int containerVersion, ReplayChunkIndexEntry chunk, Action<ReplayEventDto> visit)
         {
             Stream stream = reader.BaseStream;
             stream.Seek(chunk.Offset, SeekOrigin.Begin);
@@ -597,19 +652,173 @@ namespace PuckReplayMod
             int firstTick = reader.ReadInt32();
             int lastTick = reader.ReadInt32();
             int eventCount = reader.ReadInt32();
-            int payloadLength = reader.ReadInt32();
-            if (eventCount != chunk.EventCount || firstTick != chunk.FirstTick || lastTick != chunk.LastTick || payloadLength < 0)
+            int compressionMode = ChunkCompressionNone;
+            int encodingMode = ChunkEncodingRawEvents;
+            int storedLength;
+            int uncompressedLength;
+            uint checksum = 0u;
+            if (ReplayFormatVersions.UsesChunkEnvelope(containerVersion))
+            {
+                compressionMode = reader.ReadInt32();
+                encodingMode = reader.ReadInt32();
+                storedLength = reader.ReadInt32();
+                uncompressedLength = reader.ReadInt32();
+                checksum = reader.ReadUInt32();
+            }
+            else
+            {
+                storedLength = reader.ReadInt32();
+                uncompressedLength = storedLength;
+            }
+
+            if (eventCount != chunk.EventCount || firstTick != chunk.FirstTick || lastTick != chunk.LastTick || storedLength < 0)
             {
                 throw new InvalidDataException("Replay chunk header does not match its index.");
             }
 
-            long payloadEnd = stream.Position + payloadLength;
-            for (int eventIndex = 0; eventIndex < eventCount; eventIndex++)
+            if (!ReplayFormatVersions.UsesChunkEnvelope(containerVersion))
             {
-                visit(ReadEvent(reader, containerVersion));
+                // Container 1-5: the payload is a plain run of events, so it is decoded straight off
+                // the file stream without being copied into memory first. Unchanged on purpose --
+                // this is the path every replay this mod has ever written takes.
+                long payloadEnd = stream.Position + storedLength;
+                for (int eventIndex = 0; eventIndex < eventCount; eventIndex++)
+                {
+                    visit(ReadEvent(reader, containerVersion));
+                }
+
+                stream.Seek(payloadEnd, SeekOrigin.Begin);
+                return;
             }
 
-            stream.Seek(payloadEnd, SeekOrigin.Begin);
+            if (compressionMode != chunk.CompressionMode || encodingMode != chunk.EncodingMode ||
+                storedLength != chunk.StoredLength || uncompressedLength != chunk.UncompressedLength || checksum != chunk.Checksum)
+            {
+                throw new InvalidDataException("Replay chunk envelope does not match its index.");
+            }
+
+            if (compressionMode != ChunkCompressionNone && compressionMode != ChunkCompressionDeflate)
+            {
+                throw new InvalidDataException("Replay chunk compression mode " + compressionMode + " is not supported.");
+            }
+
+            if (encodingMode != ChunkEncodingRawEvents && encodingMode != ChunkEncodingDeltaTransformFramesV1)
+            {
+                throw new InvalidDataException("Replay chunk encoding mode " + encodingMode + " is not supported.");
+            }
+
+            byte[] storedPayload = reader.ReadBytes(storedLength);
+            if (storedPayload.Length != storedLength)
+            {
+                throw new InvalidDataException("Replay chunk payload is truncated.");
+            }
+
+            byte[] payload = compressionMode == ChunkCompressionDeflate
+                ? DecompressDeflate(storedPayload, uncompressedLength)
+                : storedPayload;
+            if (payload.Length != uncompressedLength)
+            {
+                throw new InvalidDataException("Replay chunk decompressed to " + payload.Length +
+                    " bytes but its header declares " + uncompressedLength + ".");
+            }
+
+            if (ComputeChunkChecksum(payload) != checksum)
+            {
+                throw new InvalidDataException("Replay chunk checksum does not match.");
+            }
+
+            using (MemoryStream payloadStream = new MemoryStream(payload, false))
+            using (BinaryReader payloadReader = new BinaryReader(payloadStream, Encoding.UTF8))
+            {
+                // Fresh per chunk: a chunk is decodable on its own, which is what makes seeking and
+                // lazy range loading work.
+                DeltaTransformChunkState deltaState = encodingMode == ChunkEncodingDeltaTransformFramesV1
+                    ? new DeltaTransformChunkState()
+                    : null;
+                for (int eventIndex = 0; eventIndex < eventCount; eventIndex++)
+                {
+                    visit(deltaState != null
+                        ? ReadDeltaEncodedEvent(payloadReader, containerVersion, deltaState)
+                        : ReadEvent(payloadReader, containerVersion));
+                }
+
+                // There are no per-event length prefixes, so a field-layout mismatch cannot end
+                // cleanly. Consuming exactly the declared payload is the proof that this reader agrees
+                // with the writer, and it is cheap enough to assert on every chunk.
+                if (payloadStream.Position != payloadStream.Length)
+                {
+                    throw new InvalidDataException("Replay chunk has " + (payloadStream.Length - payloadStream.Position) +
+                        " bytes left after decoding its " + eventCount + " events.");
+                }
+            }
+        }
+
+        // The declared length is untrusted until the CRC passes, and this runs during background
+        // library indexing over every replay in the folder -- so it can never be used to size an
+        // allocation or to let the decompressor run unbounded. A corrupt header claiming 2 GB, or a
+        // stored chunk of compressed zeroes, would otherwise be a hang rather than a clean error.
+        private static byte[] DecompressDeflate(byte[] storedPayload, int uncompressedLength)
+        {
+            int initialCapacity = Math.Min(uncompressedLength, 1024 * 1024);
+            using (MemoryStream input = new MemoryStream(storedPayload, false))
+            using (DeflateStream deflate = new DeflateStream(input, CompressionMode.Decompress))
+            using (MemoryStream output = initialCapacity > 0 ? new MemoryStream(initialCapacity) : new MemoryStream())
+            {
+                byte[] buffer = new byte[64 * 1024];
+                long total = 0L;
+                while (true)
+                {
+                    int read = deflate.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                    {
+                        break;
+                    }
+
+                    // One byte past the declared length is enough to know the header lied; the caller
+                    // rejects any mismatch anyway, so there is nothing to gain by inflating further.
+                    total += read;
+                    if (total > uncompressedLength)
+                    {
+                        throw new InvalidDataException("Replay chunk inflates to more than the " +
+                            uncompressedLength + " bytes its header declares.");
+                    }
+
+                    output.Write(buffer, 0, read);
+                }
+
+                return output.ToArray();
+            }
+        }
+
+        // Standard reflected CRC-32 over the payload as it exists after decompression -- that is,
+        // post-delta-encoding and pre-DEFLATE, which is exactly what DecompressDeflate returns.
+        private static uint ComputeChunkChecksum(byte[] payload)
+        {
+            payload = payload ?? new byte[0];
+            uint crc = 0xFFFFFFFFu;
+            for (int i = 0; i < payload.Length; i++)
+            {
+                crc = Crc32Table[(crc ^ payload[i]) & 0xFF] ^ (crc >> 8);
+            }
+
+            return ~crc;
+        }
+
+        private static uint[] CreateCrc32Table()
+        {
+            uint[] table = new uint[256];
+            for (uint i = 0; i < 256; i++)
+            {
+                uint value = i;
+                for (int bit = 0; bit < 8; bit++)
+                {
+                    value = (value & 1u) != 0u ? 0xEDB88320u ^ (value >> 1) : value >> 1;
+                }
+
+                table[i] = value;
+            }
+
+            return table;
         }
 
         internal static void WriteFourCharacterCode(BinaryWriter writer, string value)
@@ -1516,6 +1725,376 @@ namespace PuckReplayMod
             }
 
             return count;
+        }
+
+        // --- Container 6 delta-encoded transform frames (read-only; this mod never writes them) ---
+        //
+        // Ported field-for-field from upstream's ReplayBinarySerializer. Only event kind 2 carries the
+        // masked layout; everything else inside a delta chunk is a normal event, so the framing here
+        // is identical to ReadEvent.
+
+        private static ReplayEventDto ReadDeltaEncodedEvent(BinaryReader reader, int containerVersion, DeltaTransformChunkState state)
+        {
+            int tick = reader.ReadInt32();
+            byte eventKind = reader.ReadByte();
+            bool hasPayload = reader.ReadBoolean();
+            ReplayEventDto replayEvent = new ReplayEventDto
+            {
+                Tick = tick,
+                Type = ToEventName(eventKind),
+                Payload = hasPayload
+                    ? (eventKind == EventTransformFrame
+                        ? (object)ReadDeltaTransformFrame(reader, state)
+                        : ReadPayload(reader, eventKind, containerVersion))
+                    : null
+            };
+
+            if (eventKind != EventTransformFrame)
+            {
+                ApplyDeltaLifecycleReset(state, replayEvent, eventKind);
+            }
+
+            return replayEvent;
+        }
+
+        private static TransformFramePayload ReadDeltaTransformFrame(BinaryReader reader, DeltaTransformChunkState state)
+        {
+            return new TransformFramePayload
+            {
+                PlayerBodies = ReadDeltaPlayerBodyTransforms(reader, state),
+                Sticks = ReadDeltaStickTransforms(reader, state),
+                Pucks = ReadDeltaPuckTransforms(reader, state),
+                PlayerInputs = ReadDeltaPlayerInputs(reader, state)
+            };
+        }
+
+        private static List<PlayerBodyTransformPayload> ReadDeltaPlayerBodyTransforms(BinaryReader reader, DeltaTransformChunkState state)
+        {
+            int count = ReadCount(reader);
+            List<PlayerBodyTransformPayload> items = new List<PlayerBodyTransformPayload>(count);
+            for (int i = 0; i < count; i++)
+            {
+                ulong ownerClientId = reader.ReadUInt64();
+                ushort mask = reader.ReadUInt16();
+                PlayerBodyTransformPayload previous;
+                state.PlayerBodies.TryGetValue(ownerClientId, out previous);
+                ValidateDeltaBaseline(previous, mask, BodyDeltaFullMask, "player body");
+                PlayerBodyTransformPayload current = previous != null ? CloneBodyTransform(previous) : new PlayerBodyTransformPayload();
+                current.OwnerClientId = ownerClientId;
+                if ((mask & BodyDeltaPosition) != 0)
+                {
+                    current.Position = ReadVector3(reader);
+                }
+
+                if ((mask & BodyDeltaRotation) != 0)
+                {
+                    current.Rotation = ReadQuaternion(reader);
+                }
+
+                if ((mask & BodyDeltaStamina) != 0)
+                {
+                    current.Stamina = reader.ReadSingle();
+                }
+
+                if ((mask & BodyDeltaSpeed) != 0)
+                {
+                    current.Speed = reader.ReadSingle();
+                }
+
+                if ((mask & BodyDeltaIsSprinting) != 0)
+                {
+                    current.IsSprinting = reader.ReadBoolean();
+                }
+
+                if ((mask & BodyDeltaIsSliding) != 0)
+                {
+                    current.IsSliding = reader.ReadBoolean();
+                }
+
+                if ((mask & BodyDeltaIsStopping) != 0)
+                {
+                    current.IsStopping = reader.ReadBoolean();
+                }
+
+                if ((mask & BodyDeltaIsExtendedLeft) != 0)
+                {
+                    current.IsExtendedLeft = reader.ReadBoolean();
+                }
+
+                if ((mask & BodyDeltaIsExtendedRight) != 0)
+                {
+                    current.IsExtendedRight = reader.ReadBoolean();
+                }
+
+                state.PlayerBodies[ownerClientId] = CloneBodyTransform(current);
+                items.Add(current);
+            }
+
+            return items;
+        }
+
+        private static List<StickTransformPayload> ReadDeltaStickTransforms(BinaryReader reader, DeltaTransformChunkState state)
+        {
+            int count = ReadCount(reader);
+            List<StickTransformPayload> items = new List<StickTransformPayload>(count);
+            for (int i = 0; i < count; i++)
+            {
+                ulong ownerClientId = reader.ReadUInt64();
+                byte mask = reader.ReadByte();
+                StickTransformPayload previous;
+                state.Sticks.TryGetValue(ownerClientId, out previous);
+                ValidateDeltaBaseline(previous, mask, SimpleTransformDeltaFullMask, "stick");
+                StickTransformPayload current = previous != null ? CloneStickTransform(previous) : new StickTransformPayload();
+                current.OwnerClientId = ownerClientId;
+                if ((mask & SimpleTransformDeltaPosition) != 0)
+                {
+                    current.Position = ReadVector3(reader);
+                }
+
+                if ((mask & SimpleTransformDeltaRotation) != 0)
+                {
+                    current.Rotation = ReadQuaternion(reader);
+                }
+
+                state.Sticks[ownerClientId] = CloneStickTransform(current);
+                items.Add(current);
+            }
+
+            return items;
+        }
+
+        private static List<PuckTransformPayload> ReadDeltaPuckTransforms(BinaryReader reader, DeltaTransformChunkState state)
+        {
+            int count = ReadCount(reader);
+            List<PuckTransformPayload> items = new List<PuckTransformPayload>(count);
+            for (int i = 0; i < count; i++)
+            {
+                ulong networkObjectId = reader.ReadUInt64();
+                byte mask = reader.ReadByte();
+                PuckTransformPayload previous;
+                state.Pucks.TryGetValue(networkObjectId, out previous);
+                ValidateDeltaBaseline(previous, mask, SimpleTransformDeltaFullMask, "puck");
+                PuckTransformPayload current = previous != null ? ClonePuckTransform(previous) : new PuckTransformPayload();
+                current.NetworkObjectId = networkObjectId;
+                if ((mask & SimpleTransformDeltaPosition) != 0)
+                {
+                    current.Position = ReadVector3(reader);
+                }
+
+                if ((mask & SimpleTransformDeltaRotation) != 0)
+                {
+                    current.Rotation = ReadQuaternion(reader);
+                }
+
+                state.Pucks[networkObjectId] = ClonePuckTransform(current);
+                items.Add(current);
+            }
+
+            return items;
+        }
+
+        private static List<PlayerInputPayload> ReadDeltaPlayerInputs(BinaryReader reader, DeltaTransformChunkState state)
+        {
+            int count = ReadCount(reader);
+            List<PlayerInputPayload> items = new List<PlayerInputPayload>(count);
+            for (int i = 0; i < count; i++)
+            {
+                ulong ownerClientId = reader.ReadUInt64();
+                byte mask = reader.ReadByte();
+                PlayerInputPayload previous;
+                state.PlayerInputs.TryGetValue(ownerClientId, out previous);
+                ValidateDeltaBaseline(previous, mask, InputDeltaFullMask, "player input");
+                PlayerInputPayload current = previous != null ? ClonePlayerInput(previous) : new PlayerInputPayload();
+                current.OwnerClientId = ownerClientId;
+                if ((mask & InputDeltaLookAngle) != 0)
+                {
+                    current.LookAngleInput = ReadVector2(reader);
+                }
+
+                if ((mask & InputDeltaBladeAngle) != 0)
+                {
+                    current.BladeAngleInput = reader.ReadSByte();
+                }
+
+                if ((mask & InputDeltaTrackInput) != 0)
+                {
+                    current.TrackInput = reader.ReadBoolean();
+                }
+
+                if ((mask & InputDeltaLookInput) != 0)
+                {
+                    current.LookInput = reader.ReadBoolean();
+                }
+
+                state.PlayerInputs[ownerClientId] = ClonePlayerInput(current);
+                items.Add(current);
+            }
+
+            return items;
+        }
+
+        // The first record for an entity in a chunk always carries every field, because the encoder
+        // has no baseline for it either. A partial mask without a baseline therefore means the stream
+        // has desynchronised, and continuing would silently emit a half-default transform.
+        private static void ValidateDeltaBaseline(object previous, int mask, int fullMask, string what)
+        {
+            // (mask & fullMask), not mask, matching upstream: an unknown high bit is not itself
+            // evidence of a desync, and rejecting on it would make this reader fail on a file a
+            // future upstream could legitimately write.
+            if (previous == null && (mask & fullMask) != fullMask)
+            {
+                throw new InvalidDataException("Replay delta transform frame has no baseline for a " + what +
+                    " but only carries a partial field mask.");
+            }
+        }
+
+        // Mirrors the encoder, which drops an entity's baseline on the same events. Keeping the two
+        // in step is what lets ValidateDeltaBaseline above mean anything.
+        private static void ApplyDeltaLifecycleReset(DeltaTransformChunkState state, ReplayEventDto replayEvent, byte eventKind)
+        {
+            if (state == null || replayEvent == null)
+            {
+                return;
+            }
+
+            switch (eventKind)
+            {
+                case EventPlayerSpawned:
+                case EventPlayerDespawned:
+                {
+                    PlayerLifecyclePayload payload = replayEvent.Payload as PlayerLifecyclePayload;
+                    if (payload != null && payload.Player != null)
+                    {
+                        state.PlayerBodies.Remove(payload.Player.OwnerClientId);
+                        state.Sticks.Remove(payload.Player.OwnerClientId);
+                        state.PlayerInputs.Remove(payload.Player.OwnerClientId);
+                    }
+
+                    return;
+                }
+
+                case EventPlayerBodySpawned:
+                case EventPlayerBodyDespawned:
+                {
+                    BodyLifecyclePayload payload = replayEvent.Payload as BodyLifecyclePayload;
+                    if (payload != null)
+                    {
+                        state.PlayerBodies.Remove(payload.OwnerClientId);
+                    }
+
+                    return;
+                }
+
+                case EventStickSpawned:
+                case EventStickDespawned:
+                {
+                    StickSnapshotPayload payload = replayEvent.Payload as StickSnapshotPayload;
+                    if (payload != null)
+                    {
+                        state.Sticks.Remove(payload.OwnerClientId);
+                    }
+
+                    return;
+                }
+
+                case EventPuckSpawned:
+                case EventPuckDespawned:
+                {
+                    PuckLifecyclePayload payload = replayEvent.Payload as PuckLifecyclePayload;
+                    if (payload != null)
+                    {
+                        state.Pucks.Remove(payload.NetworkObjectId);
+                    }
+
+                    return;
+                }
+            }
+        }
+
+        // Deep, matching upstream. A shallow copy would work today -- the delta reader replaces DTO
+        // references rather than mutating them, and nothing in this mod writes to a Vector3Dto in
+        // place -- but that is an invariant nothing enforces, and breaking it later would silently
+        // rewrite frames that were already emitted, plus the decoder's own baseline. The extra
+        // allocations only ever happen while reading a foreign container-6 replay; this mod's own
+        // recordings do not use delta encoding.
+        private static PlayerBodyTransformPayload CloneBodyTransform(PlayerBodyTransformPayload source)
+        {
+            return new PlayerBodyTransformPayload
+            {
+                OwnerClientId = source.OwnerClientId,
+                Position = CloneVector3(source.Position),
+                Rotation = CloneQuaternion(source.Rotation),
+                Stamina = source.Stamina,
+                Speed = source.Speed,
+                IsSprinting = source.IsSprinting,
+                IsSliding = source.IsSliding,
+                IsStopping = source.IsStopping,
+                IsExtendedLeft = source.IsExtendedLeft,
+                IsExtendedRight = source.IsExtendedRight
+            };
+        }
+
+        private static StickTransformPayload CloneStickTransform(StickTransformPayload source)
+        {
+            return new StickTransformPayload
+            {
+                OwnerClientId = source.OwnerClientId,
+                Position = CloneVector3(source.Position),
+                Rotation = CloneQuaternion(source.Rotation)
+            };
+        }
+
+        private static PuckTransformPayload ClonePuckTransform(PuckTransformPayload source)
+        {
+            return new PuckTransformPayload
+            {
+                NetworkObjectId = source.NetworkObjectId,
+                Position = CloneVector3(source.Position),
+                Rotation = CloneQuaternion(source.Rotation)
+            };
+        }
+
+        private static PlayerInputPayload ClonePlayerInput(PlayerInputPayload source)
+        {
+            return new PlayerInputPayload
+            {
+                OwnerClientId = source.OwnerClientId,
+                LookAngleInput = CloneVector2(source.LookAngleInput),
+                BladeAngleInput = source.BladeAngleInput,
+                TrackInput = source.TrackInput,
+                LookInput = source.LookInput
+            };
+        }
+
+        private static Vector3Dto CloneVector3(Vector3Dto source)
+        {
+            return source == null
+                ? new Vector3Dto()
+                : new Vector3Dto { X = source.X, Y = source.Y, Z = source.Z };
+        }
+
+        private static Vector2Dto CloneVector2(Vector2Dto source)
+        {
+            return source == null
+                ? new Vector2Dto()
+                : new Vector2Dto { X = source.X, Y = source.Y };
+        }
+
+        // Null normalises to identity rather than propagating, as upstream's does: an all-zero
+        // quaternion is not a valid rotation.
+        private static QuaternionDto CloneQuaternion(QuaternionDto source)
+        {
+            return source == null
+                ? new QuaternionDto { X = 0f, Y = 0f, Z = 0f, W = 1f }
+                : new QuaternionDto { X = source.X, Y = source.Y, Z = source.Z, W = source.W };
+        }
+
+        private sealed class DeltaTransformChunkState
+        {
+            public readonly Dictionary<ulong, PlayerBodyTransformPayload> PlayerBodies = new Dictionary<ulong, PlayerBodyTransformPayload>();
+            public readonly Dictionary<ulong, StickTransformPayload> Sticks = new Dictionary<ulong, StickTransformPayload>();
+            public readonly Dictionary<ulong, PuckTransformPayload> Pucks = new Dictionary<ulong, PuckTransformPayload>();
+            public readonly Dictionary<ulong, PlayerInputPayload> PlayerInputs = new Dictionary<ulong, PlayerInputPayload>();
         }
     }
 }
