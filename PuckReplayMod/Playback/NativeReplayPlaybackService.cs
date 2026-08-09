@@ -1619,8 +1619,52 @@ namespace PuckReplayMod
             }
         }
 
+        // B1213 only, and gated so B1153 is untouched.
+        //
+        // B1213's ReplayPlayer runs off PhysicsManager.OnBeforeSimulate, independent of game ticking,
+        // and when it reaches the end of its recording it calls Server_DespawnReplayObjects -- which
+        // despawns by a GLOBAL IsReplay query and so takes this mod's actors with it. A goal replay
+        // that was still running when playback started therefore empties the rink a few seconds in,
+        // while the scrubber and the UI carry on as if nothing happened.
+        //
+        // Nothing else stops it: Server_DespawnPucks(false) skips replay pucks, Server_StopTicking is
+        // unrelated, and Server_StopRecording is the recorder, not the player. On B1153 it is already
+        // handled, because there the mod's playback IS the native player and LegacyReplayEngine
+        // .Suspend() stops it -- hence the gate.
+        //
+        // Deliberately ReplayPlayer.Server_StopReplay and not ReplayManager.Server_StopReplaying: this
+        // mod's own ReplayManagerStopGameReplayDuringPlaybackPatch blocks the manager-level stop for
+        // the whole of playback, and this call has to get past it.
+        private void StopNativeGoalReplay()
+        {
+            if (GameVersionCompat.HasLegacyReplayPlayer)
+            {
+                return;
+            }
+
+            try
+            {
+                ReplayManager replayManager = MonoBehaviourSingleton<ReplayManager>.Instance;
+                ReplayPlayer replayPlayer = replayManager != null ? replayManager.ReplayPlayer : null;
+                if (replayPlayer != null && replayPlayer.IsReplaying)
+                {
+                    replayPlayer.Server_StopReplay();
+                    ReplayModLog.Info("Stopped the game's own goal replay before starting Replay Mod playback.");
+                }
+            }
+            catch (Exception exception)
+            {
+                ReplayModLog.Warning("Could not stop the game's goal replay: " + exception.Message);
+            }
+        }
+
         private void PrepareSceneForReplay()
         {
+            // First, and in its own try/catch: everything below shares one catch, so a throw in the
+            // spectator/puck/tick work would otherwise silently skip the one step whose omission
+            // destroys the replay a few seconds later.
+            this.StopNativeGoalReplay();
+
             try
             {
                 this.EnforceSpectatorMode();
