@@ -21,6 +21,7 @@ namespace PuckReplayMod
 
         public bool IsDedicatedServer { get; private set; }
 
+        private readonly GameEventSubscriptions gameEvents = new GameEventSubscriptions();
         private bool recorderUpdateErrorLogged;
         private bool uiUpdateErrorLogged;
         private bool wasRecording;
@@ -105,8 +106,9 @@ namespace PuckReplayMod
                 this.Playback = new ReplayPlaybackService(this.Settings, this.Reader, this.Recorder);
                 this.Ui = new ReplayModUiService(this.Settings, this.Recorder, this.Storage, this.Reader, this.Playback);
                 this.Ui.Initialize();
-                EventManager.AddEventListener("Event_OnClientStarted", this.Event_OnClientStarted);
-                EventManager.AddEventListener("Event_OnClientStopped", this.Event_OnClientStopped);
+                this.gameEvents.ClientStarted(this.OnClientStarted);
+                this.gameEvents.ClientStopped(this.OnClientStopped);
+                this.gameEvents.UiReady(this.OnUiReady);
             }
         }
 
@@ -222,8 +224,7 @@ namespace PuckReplayMod
         {
             if (!this.IsDedicatedServer)
             {
-                EventManager.RemoveEventListener("Event_OnClientStarted", this.Event_OnClientStarted);
-                EventManager.RemoveEventListener("Event_OnClientStopped", this.Event_OnClientStopped);
+                this.gameEvents.Dispose();
             }
 
             if (this.Ui != null)
@@ -281,7 +282,17 @@ namespace PuckReplayMod
             }
         }
 
-        private void Event_OnClientStopped(System.Collections.Generic.Dictionary<string, object> message)
+        // B1551 attaches its views to a new UI root (for example after a UI reload). Attach the
+        // mod's UI at once instead of waiting for the next frame's check.
+        private void OnUiReady()
+        {
+            if (this.Ui != null)
+            {
+                this.Ui.TryAttachToExistingUi();
+            }
+        }
+
+        private void OnClientStopped()
         {
             if (this.Playback != null && this.Playback.IsPlaybackActive)
             {
@@ -294,7 +305,7 @@ namespace PuckReplayMod
             ReplayGameStatePlaybackService.RemoveAllReplayObjectsFromPlayerUsernames();
         }
 
-        private void Event_OnClientStarted(System.Collections.Generic.Dictionary<string, object> message)
+        private void OnClientStarted()
         {
             ReplayGameStatePlaybackService.RemoveAllReplayPlayersFromScoreboard();
             ReplayGameStatePlaybackService.RemoveAllReplayObjectsFromMinimap();

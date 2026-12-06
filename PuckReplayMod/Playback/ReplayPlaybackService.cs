@@ -359,7 +359,7 @@ namespace PuckReplayMod
                 return false;
             }
 
-            if (global::SceneManager.IsSceneLoadInProgress || !global::SceneManager.IsInitialSceneLoaded)
+            if (!GameAccess.IsGameSceneSettled())
             {
                 return false;
             }

@@ -32,8 +32,7 @@ namespace PuckReplayMod
         private const float SweepIntervalSeconds = 10f;
 
         private static Harmony harmony;
-        private static Action<Dictionary<string, object>> modEnableFailedListener;
-        private static Action<Dictionary<string, object>> pluginEnableFailedListener;
+        private static readonly GameEventSubscriptions enableFailedEvents = new GameEventSubscriptions();
         private static readonly HashSet<string> reported = new HashSet<string>();
         private static float nextSweepRealtime;
         private static bool listenersRegistered;
@@ -67,16 +66,9 @@ namespace PuckReplayMod
                 return;
             }
 
-            if (modEnableFailedListener == null)
-            {
-                modEnableFailedListener = delegate { Sweep("a mod failed to enable"); };
-                pluginEnableFailedListener = delegate { Sweep("a plugin failed to enable"); };
-            }
-
             try
             {
-                EventManager.AddEventListener("Event_OnModEnableFailed", modEnableFailedListener);
-                EventManager.AddEventListener("Event_OnPluginEnableFailed", pluginEnableFailedListener);
+                enableFailedEvents.ModOrPluginEnableFailed(Sweep);
                 listenersRegistered = true;
             }
             catch (Exception exception)
@@ -94,8 +86,7 @@ namespace PuckReplayMod
 
             try
             {
-                EventManager.RemoveEventListener("Event_OnModEnableFailed", modEnableFailedListener);
-                EventManager.RemoveEventListener("Event_OnPluginEnableFailed", pluginEnableFailedListener);
+                enableFailedEvents.Dispose();
                 listenersRegistered = false;
             }
             catch (Exception exception)
@@ -301,6 +292,12 @@ namespace PuckReplayMod
                     return false;
                 }
 
+#if PUCK_B1551
+                // B1551 loads the DLL from a B<build> folder inside the mod folder, so the folder
+                // name is not the id, and GetPluginById is private. Match the folder against the
+                // content folder of each enabled mod and plugin instead.
+                return IsEnabledContentDirectory(directory);
+#else
                 string id = Path.GetFileName(directory);
                 if (string.IsNullOrEmpty(id))
                 {
@@ -318,6 +315,7 @@ namespace PuckReplayMod
                 {
                     return plugin.IsEnabled;
                 }
+#endif
             }
             catch (Exception)
             {
@@ -327,6 +325,40 @@ namespace PuckReplayMod
             // treat its patches as orphaned rather than leaving them to break the session.
             return false;
         }
+
+#if PUCK_B1551
+        private static bool IsEnabledContentDirectory(string directory)
+        {
+            string target = NormalizeDirectory(directory);
+            foreach (Mod mod in ModManager.GetEnabledMods())
+            {
+                if (mod != null && NormalizeDirectory(mod.ContentPath) == target)
+                {
+                    return true;
+                }
+            }
+
+            foreach (Plugin plugin in ModManager.GetEnabledPlugins())
+            {
+                if (plugin != null && NormalizeDirectory(plugin.ContentPath) == target)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string NormalizeDirectory(string directory)
+        {
+            if (string.IsNullOrEmpty(directory))
+            {
+                return string.Empty;
+            }
+
+            return Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant();
+        }
+#endif
 
         private static string Describe(Assembly assembly, Type constants, string location)
         {

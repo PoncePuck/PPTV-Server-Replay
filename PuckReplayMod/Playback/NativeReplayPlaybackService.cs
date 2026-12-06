@@ -41,10 +41,8 @@ namespace PuckReplayMod
         private ushort activeSessionPort;
         private bool sessionFailureListenersRegistered;
         private bool sessionStartPending;
-        private int sessionStartFrame;
         private string sessionStartFailureReason;
-        private Action<Dictionary<string, object>> transportFailureListener;
-        private Action<Dictionary<string, object>> serverStartFailedListener;
+        private readonly GameEventSubscriptions sessionFailureEvents = new GameEventSubscriptions();
 
         public NativeReplayPlaybackService(ReplayModSettings settings)
         {
@@ -104,7 +102,7 @@ namespace PuckReplayMod
                 return NetworkManager.Singleton != null &&
                     !NetworkManager.Singleton.IsClient &&
                     !NetworkManager.Singleton.IsServer &&
-                    NetworkBehaviourSingleton<ServerManager>.Instance != null;
+                    GameAccess.ServerManager != null;
             }
         }
 
@@ -126,7 +124,7 @@ namespace PuckReplayMod
             this.replaySpectatorCameraAdjusted = false;
             this.sessionStartFailureReason = null;
 
-            ServerManager serverManager = NetworkBehaviourSingleton<ServerManager>.Instance;
+            ServerManager serverManager = GameAccess.ServerManager;
             if (serverManager == null)
             {
                 this.sessionStartFailureReason = "the game's server manager is unavailable";
@@ -139,7 +137,6 @@ namespace PuckReplayMod
             this.activeSessionPort = port;
             this.RegisterSessionFailureListeners();
             this.sessionStartPending = true;
-            this.sessionStartFrame = Time.frameCount;
 
             // StartHost rather than Event_OnPlayClickPractice: the game's practice handler passes the
             // hardcoded 30609, and StartHost overwrites ServerConfig with a fresh object, so the port
@@ -152,7 +149,13 @@ namespace PuckReplayMod
                     ? "Starting local practice session for native replay playback on port " + port + "."
                     : "Practice port " + ReplaySessionPortPicker.DefaultPracticePort +
                         " is not bindable on this machine; starting the local replay session on port " + port + ".");
-                serverManager.StartHost(port, "PRACTICE", 1, null, isPublic: false, useVoip: false);
+                GameAccess.StartPracticeHost(serverManager, port);
+                if (!string.IsNullOrEmpty(this.sessionStartFailureReason))
+                {
+                    this.sessionStartPending = false;
+                    return false;
+                }
+
                 return true;
             }
             catch (Exception exception)
@@ -265,15 +268,8 @@ namespace PuckReplayMod
                 return;
             }
 
-            // Cached in fields because RemoveEventListener matches on delegate identity.
-            if (this.transportFailureListener == null)
-            {
-                this.transportFailureListener = this.HandleSessionTransportFailure;
-                this.serverStartFailedListener = this.HandleSessionServerStartFailed;
-            }
-
-            EventManager.AddEventListener("Event_OnTransportFailure", this.transportFailureListener);
-            EventManager.AddEventListener("Event_OnServerStartFailed", this.serverStartFailedListener);
+            this.sessionFailureEvents.TransportFailure(this.HandleSessionTransportFailure);
+            this.sessionFailureEvents.ServerStartFailed(this.HandleSessionServerStartFailed);
             this.sessionFailureListenersRegistered = true;
         }
 
@@ -289,8 +285,7 @@ namespace PuckReplayMod
             // a second copy that nothing ever removes.
             try
             {
-                EventManager.RemoveEventListener("Event_OnTransportFailure", this.transportFailureListener);
-                EventManager.RemoveEventListener("Event_OnServerStartFailed", this.serverStartFailedListener);
+                this.sessionFailureEvents.Dispose();
                 this.sessionFailureListenersRegistered = false;
             }
             catch (Exception exception)
@@ -299,19 +294,14 @@ namespace PuckReplayMod
             }
         }
 
-        // Both events are process-wide and carry no session identity, so they are only believed inside
-        // the window between requesting the host and playback actually starting. Without that gate a
-        // failure belonging to the previous replay's teardown -- or a genuine mid-playback transport
-        // drop much later -- would be reported as this session failing to start.
+        // Accept failure events from the start request until playback starts.
+        // B1551 can report a failure before StartHost returns.
         private bool IsOurSessionStartFailure()
         {
-            // The bind cannot fail in the same frame as the request: StartHost only sets the transport
-            // address and then waits on a backend authentication round trip. Anything arriving this
-            // frame therefore belongs to the session being torn down, not the one being started.
-            return this.sessionStartPending && Time.frameCount != this.sessionStartFrame;
+            return this.sessionStartPending;
         }
 
-        private void HandleSessionTransportFailure(Dictionary<string, object> message)
+        private void HandleSessionTransportFailure()
         {
             if (!this.IsOurSessionStartFailure() || !string.IsNullOrEmpty(this.sessionStartFailureReason))
             {
@@ -321,20 +311,19 @@ namespace PuckReplayMod
             this.sessionStartFailureReason = "the network transport failed while starting the local replay session on port " + this.activeSessionPort;
         }
 
-        private void HandleSessionServerStartFailed(Dictionary<string, object> message)
+        private void HandleSessionServerStartFailed(ushort? failedPort)
         {
             if (!this.IsOurSessionStartFailure())
             {
                 return;
             }
 
-            object portValue;
-            if (message == null || !message.TryGetValue("port", out portValue) || !(portValue is ushort))
+            if (!failedPort.HasValue)
             {
                 return;
             }
 
-            ushort port = (ushort)portValue;
+            ushort port = failedPort.Value;
             if (port != this.activeSessionPort)
             {
                 // Some other host start failed. The port is what identifies ours.
@@ -342,8 +331,8 @@ namespace PuckReplayMod
             }
 
             // More precise than a bare transport failure, and it names the port, so it overwrites.
-            this.sessionStartFailureReason = "the local replay session could not bind port " + port +
-                " (the port is in use, or reserved on this machine)";
+            this.sessionStartFailureReason = "the local replay session could not start on port " + port +
+                " (check the port and the game sign-in state)";
         }
 
         public string GetUnavailableReason()
@@ -503,21 +492,17 @@ namespace PuckReplayMod
                 labelsByClientId[playerSnapshot.OwnerClientId] = FormatCameraTargetLabel(playerSnapshot);
             }
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager != null)
+            foreach (Player player in GameAccess.GetReplayPlayers())
             {
-                foreach (Player player in playerManager.GetReplayPlayers())
+                if (player == null)
                 {
-                    if (player == null)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    ulong originalOwnerClientId = ToOriginalReplayOwnerClientId(player.OwnerClientId);
-                    if (availableTargets.ContainsKey(originalOwnerClientId))
-                    {
-                        labelsByClientId[originalOwnerClientId] = FormatCameraTargetLabel(player, originalOwnerClientId);
-                    }
+                ulong originalOwnerClientId = ToOriginalReplayOwnerClientId(player.OwnerClientId);
+                if (availableTargets.ContainsKey(originalOwnerClientId))
+                {
+                    labelsByClientId[originalOwnerClientId] = FormatCameraTargetLabel(player, originalOwnerClientId);
                 }
             }
 
@@ -1073,7 +1058,6 @@ namespace PuckReplayMod
             this.UnregisterSessionFailureListeners();
             this.sessionStartFailureReason = null;
             this.sessionStartPending = false;
-            this.sessionStartFrame = 0;
             this.activeSessionPort = 0;
             this.gameStatePlayback.Close();
             // Strictly after gameStatePlayback.Close(), which is what puts CA's config back:
@@ -1132,18 +1116,12 @@ namespace PuckReplayMod
 
         private Player GetCameraTargetPlayer()
         {
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return null;
-            }
-
             if (this.cameraTargetClientId.HasValue)
             {
-                return playerManager.GetReplayPlayerByClientId(this.cameraTargetClientId.Value);
+                return GameAccess.GetReplayPlayerByClientId(this.cameraTargetClientId.Value);
             }
 
-            foreach (Player player in playerManager.GetReplayPlayers())
+            foreach (Player player in GameAccess.GetReplayPlayers())
             {
                 if (player != null)
                 {
@@ -1340,11 +1318,12 @@ namespace PuckReplayMod
 
         private static string FormatCameraTargetLabel(Player player, ulong originalOwnerClientId)
         {
-            string username = player.Username.Value.ToString();
+            GameAccess.PlayerValues values = GameAccess.ReadPlayerValues(player);
+            string username = values.Username;
             string label = string.IsNullOrEmpty(username) ? "Replay Player " + originalOwnerClientId : username;
-            if (player.Number.Value > 0)
+            if (values.Number > 0)
             {
-                label = "#" + player.Number.Value + " " + label;
+                label = "#" + values.Number + " " + label;
             }
 
             return label;
@@ -1548,8 +1527,7 @@ namespace PuckReplayMod
 
         private void RestoreLocalSpectatorFieldOfView()
         {
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            Player localPlayer = playerManager != null ? playerManager.GetLocalPlayer() : null;
+            Player localPlayer = GameAccess.LocalPlayer;
             SpectatorCamera spectatorCamera = localPlayer != null ? localPlayer.SpectatorCamera : null;
             if (spectatorCamera != null && spectatorCamera.UnityCamera != null)
             {
@@ -1563,8 +1541,7 @@ namespace PuckReplayMod
             {
                 HideReplaySelectionViews();
 
-                PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-                Player localPlayer = playerManager != null ? playerManager.GetLocalPlayer() : null;
+                Player localPlayer = GameAccess.LocalPlayer;
                 if (localPlayer == null || NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)
                 {
                     return;
@@ -1593,8 +1570,7 @@ namespace PuckReplayMod
 
             if (localPlayer.SpectatorCamera.transform.position.y < 2f)
             {
-                localPlayer.Server_DespawnSpectatorCamera();
-                localPlayer.Server_SpawnSpectatorCamera(ReplaySpectatorSpawnPosition, ReplaySpectatorSpawnRotation);
+                GameAccess.RespawnSpectatorCamera(localPlayer, ReplaySpectatorSpawnPosition, ReplaySpectatorSpawnRotation);
             }
 
             this.replaySpectatorCameraAdjusted = true;
@@ -1602,21 +1578,8 @@ namespace PuckReplayMod
 
         private static void HideReplaySelectionViews()
         {
-            UIManager uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            if (uiManager == null)
-            {
-                return;
-            }
-
-            if (uiManager.TeamSelect != null && uiManager.TeamSelect.IsVisible)
-            {
-                uiManager.TeamSelect.Hide();
-            }
-
-            if (uiManager.PositionSelect != null && uiManager.PositionSelect.IsVisible)
-            {
-                uiManager.PositionSelect.Hide();
-            }
+            GameAccess.HideView(GameAccess.GetView<UITeamSelect>());
+            GameAccess.HideView(GameAccess.GetView<UIPositionSelect>());
         }
 
         // B1213 only, and gated so B1153 is untouched.
@@ -1632,6 +1595,8 @@ namespace PuckReplayMod
         // handled, because there the mod's playback IS the native player and LegacyReplayEngine
         // .Suspend() stops it -- hence the gate.
         //
+        // B1551 renamed ReplayPlayer to ReplayPlayback and keeps the same end-of-recording despawn.
+        //
         // Deliberately ReplayPlayer.Server_StopReplay and not ReplayManager.Server_StopReplaying: this
         // mod's own ReplayManagerStopGameReplayDuringPlaybackPatch blocks the manager-level stop for
         // the whole of playback, and this call has to get past it.
@@ -1644,11 +1609,8 @@ namespace PuckReplayMod
 
             try
             {
-                ReplayManager replayManager = MonoBehaviourSingleton<ReplayManager>.Instance;
-                ReplayPlayer replayPlayer = replayManager != null ? replayManager.ReplayPlayer : null;
-                if (replayPlayer != null && replayPlayer.IsReplaying)
+                if (GameAccess.StopNativeGoalReplay())
                 {
-                    replayPlayer.Server_StopReplay();
                     ReplayModLog.Info("Stopped the game's own goal replay before starting Replay Mod playback.");
                 }
             }
@@ -1669,19 +1631,18 @@ namespace PuckReplayMod
             {
                 this.EnforceSpectatorMode();
 
-                if (MonoBehaviourSingleton<PuckManager>.Instance != null)
+                GameAccess.DespawnLivePucks();
+
+                GameManager gameManager = GameAccess.GameManager;
+                if (gameManager != null)
                 {
-                    MonoBehaviourSingleton<PuckManager>.Instance.Server_DespawnPucks(false);
+                    gameManager.Server_StopTicking();
                 }
 
-                if (NetworkBehaviourSingleton<GameManager>.Instance != null)
+                ReplayManager replayManager = GameAccess.ReplayManager;
+                if (replayManager != null)
                 {
-                    NetworkBehaviourSingleton<GameManager>.Instance.Server_StopTicking();
-                }
-
-                if (MonoBehaviourSingleton<ReplayManager>.Instance != null)
-                {
-                    MonoBehaviourSingleton<ReplayManager>.Instance.Server_StopRecording();
+                    replayManager.Server_StopRecording();
                 }
             }
             catch (Exception exception)
@@ -1721,13 +1682,7 @@ namespace PuckReplayMod
         // lag a frame behind the body.
         internal static void ForceReplayPlayerMeshPoses()
         {
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return;
-            }
-
-            foreach (Player player in playerManager.GetReplayPlayers())
+            foreach (Player player in GameAccess.GetReplayPlayers())
             {
                 if (player == null || player.PlayerBody == null || player.PlayerBody.PlayerMesh == null)
                 {
@@ -1735,7 +1690,7 @@ namespace PuckReplayMod
                 }
 
                 PlayerInput input = player.PlayerInput;
-                player.PlayerBody.PlayerMesh.SetLegsPadsActive(player.Role == PlayerRole.Goalie);
+                GameAccess.SetLegPadsActive(player.PlayerBody.PlayerMesh, player.Role == PlayerRole.Goalie);
                 if (input != null && (input.LookInput.ServerValue || input.TrackInput.ServerValue) && player.PlayerCamera != null)
                 {
                     player.PlayerCamera.transform.localRotation = Quaternion.Euler(input.LookAngleInput.ServerValue);

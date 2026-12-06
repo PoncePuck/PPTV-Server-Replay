@@ -9,6 +9,21 @@ using UnityEngine.UIElements;
 
 namespace PuckReplayMod
 {
+#if PUCK_B1551
+    [HarmonyPatch(typeof(Goal), "Server_ReportPuckEntered")]
+#else
+    [HarmonyPatch(typeof(Goal), "Server_OnPuckEnterGoal")]
+#endif
+    public static class GoalDuringReplayPatch
+    {
+        [HarmonyPrefix]
+        public static bool Prefix(Puck puck)
+        {
+            // Recorded game state supplies the score during playback.
+            return !ReplayInputBlocker.IsPlaybackActive() || !GameAccess.IsReplayPuck(puck);
+        }
+    }
+
     [HarmonyPatch(typeof(UIManager), "Awake")]
     public static class UIManagerAwakePatch
     {
@@ -23,6 +38,9 @@ namespace PuckReplayMod
         }
     }
 
+#if !PUCK_B1551
+    // Up to B1235 only: B1551 changed or removed these targets. B1551HarmonyPatches.cs and
+    // ReplayModInputView hold the B1551 replacements.
     [HarmonyPatch(typeof(UIMainMenu), "Initialize")]
     public static class UIMainMenuInitializePatch
     {
@@ -104,6 +122,8 @@ namespace PuckReplayMod
         }
     }
 
+#endif
+
     [HarmonyPatch(typeof(UIChat), "StartInput")]
     public static class ChatInputStartDuringReplayPatch
     {
@@ -114,6 +134,10 @@ namespace PuckReplayMod
         }
     }
 
+#if !PUCK_B1551
+    // Up to B1235 only. B1551 moved the chat keys to UINavigator, which opens chat through
+    // UIChat.StartInput; ChatInputStartDuringReplayPatch covers that. The notification sound has a
+    // B1551 patch in B1551HarmonyPatches.cs.
     [HarmonyPatch(typeof(UIManager), "OnAllChatActionPerformed")]
     public static class AllChatActionDuringReplayPatch
     {
@@ -144,6 +168,8 @@ namespace PuckReplayMod
         }
     }
 
+#endif
+
     [HarmonyPatch(typeof(ChatManager), "Client_SendChatMessage")]
     public static class ChatSendDuringReplayPatch
     {
@@ -154,6 +180,8 @@ namespace PuckReplayMod
         }
     }
 
+#if !PUCK_B1551
+    // Up to B1235 only. B1551HarmonyPatches.cs holds the B1551 replacement.
     [HarmonyPatch(typeof(ChatManager), "Client_QuickChatAction")]
     public static class QuickChatActionDuringReplayPatch
     {
@@ -173,6 +201,8 @@ namespace PuckReplayMod
             return false;
         }
     }
+
+#endif
 
     [HarmonyPatch(typeof(Player), "Client_RequestTeamRpc")]
     public static class PlayerRequestTeamDuringReplayPatch
@@ -224,6 +254,8 @@ namespace PuckReplayMod
         }
     }
 
+#if !PUCK_B1551
+    // Up to B1235 only. B1551HarmonyPatches.cs holds the B1551 replacement.
     [HarmonyPatch(typeof(PuckManager), "Server_SpawnPucksForPhase")]
     public static class PuckManagerSpawnPucksForPhaseDuringReplayPatch
     {
@@ -262,6 +294,8 @@ namespace PuckReplayMod
         }
     }
 
+#endif
+
     [HarmonyPatch(typeof(ReplayManager), "Server_StartReplaying")]
     public static class ReplayManagerStartGameReplayDuringPlaybackPatch
     {
@@ -294,6 +328,8 @@ namespace PuckReplayMod
         }
     }
 
+#if !PUCK_B1551
+    // Up to B1235 only. B1551HarmonyPatches.cs holds the B1551 replacement.
     [HarmonyPatch(typeof(EventManager), "TriggerEvent")]
     public static class EventManagerGameStateDuringReplayPlaybackPatch
     {
@@ -374,6 +410,8 @@ namespace PuckReplayMod
             return false;
         }
     }
+
+#endif
 
     [HarmonyPatch(typeof(Stick), "FixedUpdate")]
     public static class StickFixedUpdateDuringReplayPatch
@@ -670,7 +708,7 @@ namespace PuckReplayMod
                 return false;
             }
 
-            return player.IsReplay == null || !player.IsReplay.Value;
+            return !GameAccess.IsReplayPlayer(player);
         }
 
         // Asked through the playback service rather than the legacy runtime directly: on newer
@@ -728,9 +766,7 @@ namespace PuckReplayMod
             }
 
             Player player = stick.Player;
-            return player != null &&
-                player.IsReplay != null &&
-                player.IsReplay.Value;
+            return GameAccess.IsReplayPlayer(player);
         }
 
         public static bool IsReplayPlayerInputDuringPlayback(PlayerInput playerInput)
@@ -741,9 +777,7 @@ namespace PuckReplayMod
             }
 
             Player player = playerInput.Player;
-            return player != null &&
-                player.IsReplay != null &&
-                player.IsReplay.Value;
+            return GameAccess.IsReplayPlayer(player);
         }
 
         public static bool IsPausedReplayPlayerBodyDuringPlayback(PlayerBody playerBody)
@@ -754,17 +788,13 @@ namespace PuckReplayMod
             }
 
             Player player = playerBody.Player;
-            return player != null &&
-                player.IsReplay != null &&
-                player.IsReplay.Value;
+            return GameAccess.IsReplayPlayer(player);
         }
 
         public static bool IsPausedReplayPuckDuringPlayback(Puck puck)
         {
             return IsPlaybackPaused() &&
-                puck != null &&
-                puck.IsReplay != null &&
-                puck.IsReplay.Value;
+                GameAccess.IsReplayPuck(puck);
         }
 
         public static bool IsPausedReplayStickPositionerDuringPlayback(StickPositioner stickPositioner)
@@ -775,9 +805,7 @@ namespace PuckReplayMod
             }
 
             Player player = stickPositioner.Player;
-            return player != null &&
-                player.IsReplay != null &&
-                player.IsReplay.Value;
+            return GameAccess.IsReplayPlayer(player);
         }
 
         public static bool IsReplaySelectionView(UIView view)
