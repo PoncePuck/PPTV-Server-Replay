@@ -1,0 +1,39 @@
+#!/usr/bin/env sh
+# Builds both DLLs, runs every gate, and writes the mod folder to dist/Replay Mod/:
+#
+#   dist/Replay Mod/PuckReplayMod.dll         root DLL: Puck B1153, B1213 and B1235
+#   dist/Replay Mod/B1551/PuckReplayMod.dll   Puck B1551 and B1551.1
+#
+# Up to B1235 the game loads the first DLL in the top folder of the mod only. B1551 loads the DLL
+# in the B<n> folder with the highest n that is not more than the game build, and it blocks a mod
+# whose folder is not B<the game build> (BasePlugin.IsCompatible). So a later Puck build needs a new
+# B<n> folder.
+#
+# Nothing is deployed. Copy dist/Replay Mod/ to the Workshop uploader or a Plugins folder by hand.
+# Run from the repo root. Non-zero exit means a build or a gate failed; dist/ is then not written.
+set -e
+cd "$(dirname "$0")"
+
+echo "=== build the root DLL against libs_1153 ==="
+dotnet build -p:SkipDeploy=true "$@"
+
+echo
+echo "=== root DLL against libs_1153 (the build it is compiled for) ==="
+pwsh -NoProfile -File ./check-references.ps1 -Libs libs_1153
+
+echo
+sh ./build-1213-gate.sh -p:SkipDeploy=true "$@"
+echo
+sh ./build-1235-gate.sh "$@"
+echo
+sh ./build-1551-gate.sh "$@"
+
+out="dist/Replay Mod"
+rm -rf "$out"
+mkdir -p "$out/B1551"
+cp bin/Debug/net4.8/PuckReplayMod.dll "$out/PuckReplayMod.dll"
+cp bin_1551_1/Debug/net4.8/PuckReplayMod.dll "$out/B1551/PuckReplayMod.dll"
+
+echo
+echo "=== package written to $out ==="
+ls -l "$out" "$out/B1551"
