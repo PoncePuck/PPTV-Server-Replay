@@ -12,6 +12,12 @@
     <!-- Set only for the shipping build, which is the one that can see the pre-B1213 replay types
          the legacy playback engine is written against. -->
     <DefineConstants Condition="'$(PuckLibs)' == 'libs_1153'">$(DefineConstants);PUCK_LEGACY_REPLAY</DefineConstants>
+    <!-- Puck B1360 and later (B1551 is the first one this mod supports) removed the string event
+         bus, the manager singletons' Instance, the *Controller classes and most UIManager fields.
+         A DLL cannot bind to both API generations, so the B1551 build is a second build of the
+         same sources: `dotnet build -p:PuckLibs=libs_1551_1`. The B1551 mod loader reads it from
+         the B1551/ subfolder of the mod folder; older builds read the root DLL. -->
+    <DefineConstants Condition="$(PuckLibs.StartsWith('libs_1551'))">$(DefineConstants);PUCK_B1551</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -45,8 +51,9 @@
   <ItemGroup>
     <Compile Remove="obj/**/*.cs" />
     <Compile Remove="bin/**/*.cs" />
-    <Compile Remove="obj_1213/**/*.cs" />
-    <Compile Remove="bin_1213/**/*.cs" />
+    <Compile Remove="obj_*/**/*.cs" />
+    <Compile Remove="bin_*/**/*.cs" />
+    <Compile Remove="libs_*/**/*.cs" />
   </ItemGroup>
 
   <!-- Exclude decompiled game source from compilation. Keep it as None so it remains visible in IDE. -->
@@ -59,7 +66,7 @@
 
   <!-- Only the shipped (libs_1153) build is deployed; the B1213 compile gate must not
        overwrite a real install with a compile-only artifact. -->
-  <Target Name="PostBuildMoveDll" AfterTargets="Build" Condition="'$(PuckLibs)' == 'libs_1153'">
+  <Target Name="PostBuildMoveDll" AfterTargets="Build" Condition="'$(PuckLibs)' == 'libs_1153' And '$(SkipDeploy)' != 'true'">
     <!-- Deploy targets across machines. A target is only used when its Parent folder
          already exists (i.e. Puck / the workshop tool is installed there), so a missing
          drive or Steam library never fails the build. -->
