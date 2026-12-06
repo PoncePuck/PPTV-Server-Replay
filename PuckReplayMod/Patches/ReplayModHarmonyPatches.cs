@@ -9,6 +9,21 @@ using UnityEngine.UIElements;
 
 namespace PuckReplayMod
 {
+#if PUCK_B1551
+    [HarmonyPatch(typeof(Goal), "Server_ReportPuckEntered")]
+#else
+    [HarmonyPatch(typeof(Goal), "Server_OnPuckEnterGoal")]
+#endif
+    public static class GoalDuringReplayPatch
+    {
+        [HarmonyPrefix]
+        public static bool Prefix(Puck puck)
+        {
+            // Recorded game state supplies the score during playback.
+            return !ReplayInputBlocker.IsPlaybackActive() || !GameAccess.IsReplayPuck(puck);
+        }
+    }
+
     [HarmonyPatch(typeof(UIManager), "Awake")]
     public static class UIManagerAwakePatch
     {
