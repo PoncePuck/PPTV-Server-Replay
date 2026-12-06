@@ -33,7 +33,7 @@ namespace PuckReplayMod
             }
             else
             {
-                missing.Add("ReplayPlayer (type)");
+                Record("ReplayPlayer (type)", false, legacy, missing, expectedAbsent, ref resolved);
             }
 
             // The physics handover for replay objects on newer builds. These are resolved by name
@@ -41,7 +41,7 @@ namespace PuckReplayMod
             // disappears -- replay bodies would fall under gravity with nothing in the log.
             if (!legacy)
             {
-                Record("SynchronizedObject.DriveExternally()", ReplayKinematicCompat.IsSupported, true, missing, expectedAbsent, ref resolved);
+                Record("SynchronizedObject replay drive signature", ReplayKinematicCompat.IsSupported, true, missing, expectedAbsent, ref resolved);
             }
 
             // The spectator camera's per-frame hook was renamed from OnTick(float) to Update() in
@@ -57,7 +57,8 @@ namespace PuckReplayMod
             CheckField(typeof(MonoBehaviourSingleton<UIManager>), "instance", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(NetworkBehaviourSingleton<GameManager>), "instance", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(GameSceneManager), "isInitialSceneLoaded", true, missing, expectedAbsent, ref resolved);
-            CheckMethod(typeof(ServerManager), "StartHost", true, missing, expectedAbsent, ref resolved);
+            Record("ServerManager.StartHost(ushort,string,int,string,bool,bool,bool,string)", GameAccess.HasPracticeHostMethod, true, missing, expectedAbsent, ref resolved);
+            Record("EventManager.Channel<GameStateChanged>.Listeners", GameAccess.HasGameStateListenersField, true, missing, expectedAbsent, ref resolved);
             CheckMethod(typeof(ChatManager), "CloseQuickChat", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIScoreboard), "playerRows", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIScoreboard), "comparePlayers", true, missing, expectedAbsent, ref resolved);

@@ -218,6 +218,11 @@ namespace PuckReplayMod
         private static readonly FieldInfo GameStateListenersField = FindGameStateListenersField();
         private static bool gameStateListenersWarningLogged;
 
+        internal static bool HasGameStateListenersField
+        {
+            get { return GameStateListenersField != null && GameStateListenersField.FieldType == typeof(Action<GameStateChanged>[]); }
+        }
+
         private static FieldInfo FindGameStateListenersField()
         {
             Type channel = typeof(EventManager).GetNestedType("Channel`1", BindingFlags.NonPublic);
@@ -678,16 +683,18 @@ namespace PuckReplayMod
             typeof(ServerManager),
             "StartHost",
             new[] { typeof(ushort), typeof(string), typeof(int), typeof(string), typeof(bool), typeof(bool), typeof(bool), typeof(string) });
+
+        internal static bool HasPracticeHostMethod
+        {
+            get { return StartHostMethod != null; }
+        }
 #endif
 
-        // Starts the local practice host that playback runs in, on the given port. Throws if the
-        // game refuses; a bind failure arrives later through ServerStartFailed.
+        // Start the practice host on the selected port. A failure event can occur in this call.
         public static void StartPracticeHost(ServerManager serverManager, ushort port)
         {
 #if PUCK_B1551
-            // B1551 made StartHost private and its practice request always uses port 30609. The
-            // private method is called directly so the port picker still works; without it, the
-            // request event is the fallback and the port is the game's.
+            // B1551 has a private StartHost method. Keep the selected port on every path.
             if (StartHostMethod != null)
             {
                 try
@@ -702,8 +709,7 @@ namespace PuckReplayMod
                 return;
             }
 
-            ReplayModLog.Warning("ServerManager.StartHost was not found; starting practice through the game's request on its own port.");
-            EventManager.Trigger<PracticeHostRequested>();
+            throw new MissingMethodException("ServerManager.StartHost(ushort,string,int,string,bool,bool,bool,string) is not available.");
 #else
             serverManager.StartHost(port, "PRACTICE", 1, null, isPublic: false, useVoip: false);
 #endif

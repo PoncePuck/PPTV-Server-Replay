@@ -41,7 +41,6 @@ namespace PuckReplayMod
         private ushort activeSessionPort;
         private bool sessionFailureListenersRegistered;
         private bool sessionStartPending;
-        private int sessionStartFrame;
         private string sessionStartFailureReason;
         private readonly GameEventSubscriptions sessionFailureEvents = new GameEventSubscriptions();
 
@@ -138,7 +137,6 @@ namespace PuckReplayMod
             this.activeSessionPort = port;
             this.RegisterSessionFailureListeners();
             this.sessionStartPending = true;
-            this.sessionStartFrame = Time.frameCount;
 
             // StartHost rather than Event_OnPlayClickPractice: the game's practice handler passes the
             // hardcoded 30609, and StartHost overwrites ServerConfig with a fresh object, so the port
@@ -152,6 +150,12 @@ namespace PuckReplayMod
                     : "Practice port " + ReplaySessionPortPicker.DefaultPracticePort +
                         " is not bindable on this machine; starting the local replay session on port " + port + ".");
                 GameAccess.StartPracticeHost(serverManager, port);
+                if (!string.IsNullOrEmpty(this.sessionStartFailureReason))
+                {
+                    this.sessionStartPending = false;
+                    return false;
+                }
+
                 return true;
             }
             catch (Exception exception)
@@ -290,16 +294,11 @@ namespace PuckReplayMod
             }
         }
 
-        // Both events are process-wide and carry no session identity, so they are only believed inside
-        // the window between requesting the host and playback actually starting. Without that gate a
-        // failure belonging to the previous replay's teardown -- or a genuine mid-playback transport
-        // drop much later -- would be reported as this session failing to start.
+        // Accept failure events from the start request until playback starts.
+        // B1551 can report a failure before StartHost returns.
         private bool IsOurSessionStartFailure()
         {
-            // The bind cannot fail in the same frame as the request: StartHost only sets the transport
-            // address and then waits on a backend authentication round trip. Anything arriving this
-            // frame therefore belongs to the session being torn down, not the one being started.
-            return this.sessionStartPending && Time.frameCount != this.sessionStartFrame;
+            return this.sessionStartPending;
         }
 
         private void HandleSessionTransportFailure()
@@ -332,8 +331,8 @@ namespace PuckReplayMod
             }
 
             // More precise than a bare transport failure, and it names the port, so it overwrites.
-            this.sessionStartFailureReason = "the local replay session could not bind port " + port +
-                " (the port is in use, or reserved on this machine)";
+            this.sessionStartFailureReason = "the local replay session could not start on port " + port +
+                " (check the port and the game sign-in state)";
         }
 
         public string GetUnavailableReason()
@@ -1059,7 +1058,6 @@ namespace PuckReplayMod
             this.UnregisterSessionFailureListeners();
             this.sessionStartFailureReason = null;
             this.sessionStartPending = false;
-            this.sessionStartFrame = 0;
             this.activeSessionPort = 0;
             this.gameStatePlayback.Close();
             // Strictly after gameStatePlayback.Close(), which is what puts CA's config back:
