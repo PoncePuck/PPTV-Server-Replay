@@ -49,15 +49,37 @@ namespace PuckReplayMod
             CheckMethod(typeof(SpectatorCamera), "OnTick", legacy, missing, expectedAbsent, ref resolved);
             CheckMethod(typeof(SpectatorCamera), "Update", !legacy, missing, expectedAbsent, ref resolved);
 
-            // Everything below is expected on every supported build.
-            CheckField(typeof(EventManager), "events", true, missing, expectedAbsent, ref resolved);
+            // Everything below is expected on every build that this DLL is built for.
             CheckField(typeof(Stick), "bladeAngleStep", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(Stick), "rotationContainer", true, missing, expectedAbsent, ref resolved);
+#if PUCK_B1551
+            // B1551 internals that GameAccess and B1551HarmonyPatches find by name.
+            CheckField(typeof(MonoBehaviourSingleton<UIManager>), "instance", true, missing, expectedAbsent, ref resolved);
+            CheckField(typeof(NetworkBehaviourSingleton<GameManager>), "instance", true, missing, expectedAbsent, ref resolved);
+            CheckField(typeof(GameSceneManager), "isInitialSceneLoaded", true, missing, expectedAbsent, ref resolved);
+            CheckMethod(typeof(ServerManager), "StartHost", true, missing, expectedAbsent, ref resolved);
+            CheckMethod(typeof(ChatManager), "CloseQuickChat", true, missing, expectedAbsent, ref resolved);
+            CheckField(typeof(UIScoreboard), "playerRows", true, missing, expectedAbsent, ref resolved);
+            CheckField(typeof(UIScoreboard), "comparePlayers", true, missing, expectedAbsent, ref resolved);
+            string[] playerFields = { "steamId", "username", "number", "patreonLevel", "adminLevel", "customizationState" };
+            for (int i = 0; i < playerFields.Length; i++)
+            {
+                CheckField(typeof(Player), playerFields[i], true, missing, expectedAbsent, ref resolved);
+            }
+
+            string[] bodyFields = { "stamina", "speed", "isSprinting", "isSliding", "isStopping", "isExtendedLeft", "isExtendedRight" };
+            for (int i = 0; i < bodyFields.Length; i++)
+            {
+                CheckField(typeof(PlayerBody), bodyFields[i], true, missing, expectedAbsent, ref resolved);
+            }
+#else
+            CheckField(typeof(EventManager), "events", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIScoreboard), "playerVisualElementMap", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIMinimap), "playerBodyVisualElementMap", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIMinimap), "puckVisualElementMap", true, missing, expectedAbsent, ref resolved);
             CheckMethod(typeof(UIMinimap), "Update", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIUsernames), "playerBodyVisualElementMap", true, missing, expectedAbsent, ref resolved);
+#endif
 
             string[] spectatorCameraFields =
             {

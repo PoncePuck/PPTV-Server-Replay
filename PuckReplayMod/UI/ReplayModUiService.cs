@@ -54,6 +54,10 @@ namespace PuckReplayMod
         private Label statusLabel;
         private Label timelineLabel;
         private bool isManagerVisible;
+        private readonly GameEventSubscriptions gameEvents = new GameEventSubscriptions();
+#if !PUCK_B1551
+        private Action<Dictionary<string, object>> managerCloseListener;
+#endif
         private bool playbackUiInputActive;
         private bool playbackUiMouseRequiredApplied;
         private bool mainMenuButtonAttached;
@@ -131,30 +135,31 @@ namespace PuckReplayMod
 
         public void Initialize()
         {
-            EventManager.AddEventListener("Event_OnClientStarted", this.Event_HideManager);
-            EventManager.AddEventListener("Event_OnClientStopped", this.Event_HideManager);
-            EventManager.AddEventListener("Event_OnMainMenuShow", this.Event_OnMainMenuShow);
-            EventManager.AddEventListener("Event_OnMainMenuHide", this.Event_OnMainMenuHide);
-            EventManager.AddEventListener("Event_OnMainMenuClickPlay", this.Event_HideManager);
-            EventManager.AddEventListener("Event_OnPauseMenuClickSelectTeam", this.Event_HideManager);
-            EventManager.AddEventListener("Event_OnPauseMenuClickSelectPosition", this.Event_HideManager);
-            EventManager.AddEventListener("Event_OnPauseMenuClickServerBrowser", this.Event_HideManager);
-            EventManager.AddEventListener("Event_OnPauseMenuClickDisconnect", this.Event_HideManager);
-            EventManager.AddEventListener("Event_OnReplayManagerClickClose", this.Event_HideManager);
+            this.gameEvents.ClientStarted(this.OnHideManagerRequested);
+            this.gameEvents.ClientStopped(this.OnHideManagerRequested);
+            this.gameEvents.MainMenuShown(this.OnMainMenuShown);
+            this.gameEvents.MainMenuHidden(this.OnMainMenuHidden);
+            this.gameEvents.MenuNavigatedAway(this.OnHideManagerRequested);
+#if PUCK_B1551
+            ReplayModInputView.SetCancelHandler(this.TryCloseManager);
+#else
+            this.managerCloseListener = message => this.OnHideManagerRequested();
+            EventManager.AddEventListener("Event_OnReplayManagerClickClose", this.managerCloseListener);
+#endif
         }
 
         public void Dispose()
         {
-            EventManager.RemoveEventListener("Event_OnClientStarted", this.Event_HideManager);
-            EventManager.RemoveEventListener("Event_OnClientStopped", this.Event_HideManager);
-            EventManager.RemoveEventListener("Event_OnMainMenuShow", this.Event_OnMainMenuShow);
-            EventManager.RemoveEventListener("Event_OnMainMenuHide", this.Event_OnMainMenuHide);
-            EventManager.RemoveEventListener("Event_OnMainMenuClickPlay", this.Event_HideManager);
-            EventManager.RemoveEventListener("Event_OnPauseMenuClickSelectTeam", this.Event_HideManager);
-            EventManager.RemoveEventListener("Event_OnPauseMenuClickSelectPosition", this.Event_HideManager);
-            EventManager.RemoveEventListener("Event_OnPauseMenuClickServerBrowser", this.Event_HideManager);
-            EventManager.RemoveEventListener("Event_OnPauseMenuClickDisconnect", this.Event_HideManager);
-            EventManager.RemoveEventListener("Event_OnReplayManagerClickClose", this.Event_HideManager);
+            this.gameEvents.Dispose();
+#if !PUCK_B1551
+            if (this.managerCloseListener != null)
+            {
+                EventManager.RemoveEventListener("Event_OnReplayManagerClickClose", this.managerCloseListener);
+                this.managerCloseListener = null;
+            }
+#else
+            ReplayModInputView.Shutdown();
+#endif
             this.recorder.RecordingStateChanged -= this.RefreshStatusIndicator;
             this.recorder.TickAdvanced -= this.RefreshStatusIndicator;
             this.RestoreCaptureHiddenElements();
@@ -237,7 +242,7 @@ namespace PuckReplayMod
 
         public void TryAttachToExistingUi()
         {
-            UIManager uiManager = MonoBehaviourSingleton<UIManager>.Instance;
+            UIManager uiManager = GameAccess.UiManager;
             if (uiManager == null || uiManager.RootVisualElement == null)
             {
                 return;
@@ -255,8 +260,11 @@ namespace PuckReplayMod
                 return;
             }
 
-            if (this.root != null && this.root.parent == null)
+            // The mod's root is gone, or the game built a new UI root (B1551 does this on a UI
+            // reload and then sends UIReady). Build the mod's UI again on the current root.
+            if (this.root != null && this.root.parent != uiManager.RootVisualElement)
             {
+                this.root.RemoveFromHierarchy();
                 this.root = null;
                 this.managerPanel = null;
                 this.contentHost = null;
@@ -3348,7 +3356,12 @@ namespace PuckReplayMod
 
         private void RequestManagerClose()
         {
+#if PUCK_B1551
+            // The string event was the mod's own; nothing else listens on B1551.
+            this.OnHideManagerRequested();
+#else
             EventManager.TriggerEvent("Event_OnReplayManagerClickClose", null);
+#endif
         }
 
         private void PollManagerCloseHotkey()
@@ -3494,34 +3507,38 @@ namespace PuckReplayMod
                 return;
             }
 
-            UIManager uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            if (uiManager == null)
+            if (GameAccess.UiManager == null)
             {
                 return;
             }
 
             if (this.settings.CaptureModeHideGameHud)
             {
-                this.HideForCapture(uiManager.GameState != null ? uiManager.GameState.View : null);
-                this.HideForCapture(uiManager.Hud != null ? uiManager.Hud.View : null);
-                this.HideForCapture(uiManager.Scoreboard != null ? uiManager.Scoreboard.View : null);
+                this.HideForCapture(ViewElement(GameAccess.GetView<UIGameState>()));
+                this.HideForCapture(ViewElement(GameAccess.GetView<UIHUD>()));
+                this.HideForCapture(ViewElement(GameAccess.GetView<UIScoreboard>()));
             }
 
             if (this.settings.CaptureModeHideChat)
             {
-                this.HideForCapture(uiManager.Chat != null ? uiManager.Chat.View : null);
+                this.HideForCapture(ViewElement(GameAccess.GetView<UIChat>()));
             }
 
             if (this.settings.CaptureModeHideMinimap)
             {
-                this.HideForCapture(uiManager.Minimap != null ? uiManager.Minimap.View : null);
+                this.HideForCapture(ViewElement(GameAccess.GetView<UIMinimap>()));
             }
 
             if (this.settings.CaptureModeHidePlayerNames)
             {
-                this.HideForCapture(uiManager.Usernames != null ? uiManager.Usernames.View : null);
-                this.HideForCapture(uiManager.Announcements != null ? uiManager.Announcements.View : null);
+                this.HideForCapture(ViewElement(GameAccess.GetView<UIUsernames>()));
+                this.HideForCapture(ViewElement(GameAccess.GetView<UIAnnouncements>()));
             }
+        }
+
+        private static VisualElement ViewElement(UIView view)
+        {
+            return view != null ? view.View : null;
         }
 
         private void HideForCapture(VisualElement element)
@@ -3581,10 +3598,14 @@ namespace PuckReplayMod
             this.playbackUiMouseRequiredApplied = isRequired;
             try
             {
+#if PUCK_B1551
+                ReplayModInputView.SetWantsMouse(isRequired);
+#else
                 GlobalStateManager.SetUIState(new Dictionary<string, object>
                 {
                     { "isMouseRequired", isRequired }
                 });
+#endif
             }
             catch (Exception)
             {
@@ -3705,20 +3726,20 @@ namespace PuckReplayMod
             }
         }
 
-        private void Event_HideManager(Dictionary<string, object> message)
+        private void OnHideManagerRequested()
         {
             this.HideManager();
             this.SyncMainMenuVisibilityFromUi();
             this.RefreshStatusIndicator();
         }
 
-        private void Event_OnMainMenuShow(Dictionary<string, object> message)
+        private void OnMainMenuShown()
         {
             this.isMainMenuVisible = true;
             this.RefreshStatusIndicator();
         }
 
-        private void Event_OnMainMenuHide(Dictionary<string, object> message)
+        private void OnMainMenuHidden()
         {
             this.isMainMenuVisible = false;
             this.HideManager();
@@ -3727,8 +3748,8 @@ namespace PuckReplayMod
 
         private void SyncMainMenuVisibilityFromUi()
         {
-            UIManager uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            this.isMainMenuVisible = uiManager == null || uiManager.MainMenu == null || uiManager.MainMenu.IsVisible;
+            UIMainMenu mainMenu = GameAccess.GetView<UIMainMenu>();
+            this.isMainMenuVisible = mainMenu == null || mainMenu.IsVisible;
         }
 
         private string FormatPlaybackTime(int tick)
