@@ -1,4 +1,4 @@
-param([ValidateSet('Modern', 'SignatureMismatch', 'Legacy')][string]$Mode = 'Modern')
+param([ValidateSet('Modern', 'B1213', 'SignatureMismatch', 'Legacy')][string]$Mode = 'Modern')
 
 $ErrorActionPreference = 'Stop'
 $source = Get-Content (Join-Path $PSScriptRoot '../PuckReplayMod/Playback/ReplayKinematicCompat.cs') -Raw
@@ -32,7 +32,7 @@ namespace PuckReplayMod {
         public static void Run() {
             var synchronized = new SynchronizedObject();
             var body = new UnityEngine.Component { Synchronized = synchronized };
-            if (Mode != "Modern") {
+            if (Mode != "Modern" && Mode != "B1213") {
                 GameVersionCompat.HasLegacyReplayPlayer = Mode == "Legacy";
                 ReplayKinematicCompat.EnsureDrivenExternally(body, "body");
                 ReplayKinematicCompat.EnsureDrivenExternally(body, "stick");
@@ -53,6 +53,9 @@ namespace PuckReplayMod {
 '@
 if ($Mode -ne 'Modern') {
     $stubs = $stubs.Replace('void DriveExternally(SynchronizedObjectDriveCadence cadence) { Cadence = cadence;', 'void DriveExternally() {')
+}
+if ($Mode -eq 'B1213') {
+    $stubs = $stubs.Replace('return typeof(SynchronizedObject).Assembly.GetType(name);', 'return name == "SynchronizedObjectDriveCadence" ? null : typeof(SynchronizedObject).Assembly.GetType(name);')
 }
 Add-Type -TypeDefinition ($source + $stubs)
 [PuckReplayMod.KinematicTest]::Mode = $Mode

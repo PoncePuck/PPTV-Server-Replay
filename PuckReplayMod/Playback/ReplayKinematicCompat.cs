@@ -14,11 +14,12 @@ namespace PuckReplayMod
             SynchronizedObjectType != null ? AccessTools.Property(SynchronizedObjectType, "IsDrivenExternally") : null;
         private static readonly Type DriveCadenceType = AccessTools.TypeByName("SynchronizedObjectDriveCadence");
         private static readonly MethodInfo DriveExternallyMethod =
-            SynchronizedObjectType != null && DriveCadenceType != null
-                ? AccessTools.Method(SynchronizedObjectType, "DriveExternally", new[] { DriveCadenceType }) : null;
+            SynchronizedObjectType != null
+                ? AccessTools.Method(SynchronizedObjectType, "DriveExternally", DriveCadenceType != null ? new[] { DriveCadenceType } : Type.EmptyTypes) : null;
         private static readonly object[] DriveArguments =
-            DriveCadenceType != null && DriveCadenceType.IsEnum && Enum.IsDefined(DriveCadenceType, "PerFrame")
-                ? new[] { Enum.Parse(DriveCadenceType, "PerFrame") } : null;
+            DriveCadenceType == null ? Array.Empty<object>() :
+                DriveCadenceType.IsEnum && Enum.IsDefined(DriveCadenceType, "PerFrame")
+                    ? new[] { Enum.Parse(DriveCadenceType, "PerFrame") } : null;
 
         private static bool warned;
 
@@ -44,7 +45,7 @@ namespace PuckReplayMod
                 if (!GameVersionCompat.HasLegacyReplayPlayer && !warned)
                 {
                     warned = true;
-                    ReplayModLog.Warning("Replay physics API signature does not match: expected DriveExternally(SynchronizedObjectDriveCadence) and PerFrame.");
+                    ReplayModLog.Warning("Replay physics API signature does not match: expected DriveExternally() on B1213, or DriveExternally(SynchronizedObjectDriveCadence) and PerFrame on later builds.");
                 }
 
                 return;
