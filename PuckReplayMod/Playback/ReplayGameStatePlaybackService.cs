@@ -10,11 +10,13 @@ namespace PuckReplayMod
 {
     public class ReplayGameStatePlaybackService
     {
+#if !PUCK_B1551
         private static readonly FieldInfo ScoreboardPlayerMapField = typeof(UIScoreboard).GetField("playerVisualElementMap", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo MinimapPlayerBodyMapField = typeof(UIMinimap).GetField("playerBodyVisualElementMap", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo MinimapPuckMapField = typeof(UIMinimap).GetField("puckVisualElementMap", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly MethodInfo MinimapUpdateMethod = typeof(UIMinimap).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo UsernamesPlayerBodyMapField = typeof(UIUsernames).GetField("playerBodyVisualElementMap", BindingFlags.Instance | BindingFlags.NonPublic);
+#endif
         private readonly ReplayModSettings settings;
         private readonly List<ReplayEventDto> events = new List<ReplayEventDto>();
         private readonly Dictionary<ulong, PlayerSnapshotPayload> playerStates = new Dictionary<ulong, PlayerSnapshotPayload>();
@@ -244,13 +246,13 @@ namespace PuckReplayMod
                 Username = string.IsNullOrEmpty(payload.Username) ? (FixedString32Bytes?)null : new FixedString32Bytes(payload.Username),
                 Team = ParseNullableEnum<PlayerTeam>(payload.Team),
                 Content = new FixedString512Bytes(payload.Message ?? string.Empty),
-                Timestamp = Utils.GetTimestamp(),
+                Timestamp = GameAccess.GetTimestamp(),
                 IsQuickChat = payload.IsQuickChat,
                 IsTeamChat = payload.IsTeamChat,
                 IsSystem = payload.IsSystem
             };
 
-            ChatManager chatManager = NetworkBehaviourSingleton<ChatManager>.Instance;
+            ChatManager chatManager = GameAccess.ChatManager;
             if (chatManager != null)
             {
                 chatManager.AddChatMessage(chatMessage);
@@ -258,13 +260,7 @@ namespace PuckReplayMod
                 return;
             }
 
-            EventManager.TriggerEvent("Event_OnChatMessageAdded", new Dictionary<string, object>
-            {
-                {
-                    "chatMessage",
-                    chatMessage
-                }
-            });
+            GameAccess.AddChatMessageToUi(chatMessage);
             this.replayChatMessages.Add(chatMessage);
         }
 
@@ -275,22 +271,25 @@ namespace PuckReplayMod
                 return;
             }
 
-            GameManager gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
+            GameManager gameManager = GameAccess.GameManager;
             if (gameManager == null)
             {
                 return;
             }
 
+            GamePhase phase = ParseEnum(this.gameState.Phase, GamePhase.None);
+            int tick = Math.Max(0, this.gameState.Tick);
+            int period = Math.Max(0, this.gameState.Period);
+            int blueScore = Math.Max(0, this.gameState.BlueScore);
+            int redScore = Math.Max(0, this.gameState.RedScore);
+            bool isOvertime = this.gameState.IsOvertime;
             try
             {
                 IsApplyingReplayGameState = true;
-                gameManager.Server_SetGameState(
-                    ParseEnum(this.gameState.Phase, GamePhase.None),
-                    Math.Max(0, this.gameState.Tick),
-                    Math.Max(0, this.gameState.Period),
-                    Math.Max(0, this.gameState.BlueScore),
-                    Math.Max(0, this.gameState.RedScore),
-                    this.gameState.IsOvertime);
+                // The game mode must not act on the recorded state (start a phase, spawn pucks);
+                // the UI must still show it.
+                GameAccess.RunWithoutGameModeStateListeners(() =>
+                    gameManager.Server_SetGameState(phase, tick, period, blueScore, redScore, isOvertime));
                 gameManager.Server_StopTicking();
             }
             finally
@@ -301,15 +300,9 @@ namespace PuckReplayMod
 
         private void ApplyPlayerStates()
         {
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return;
-            }
-
             foreach (PlayerSnapshotPayload playerState in this.playerStates.Values)
             {
-                Player replayPlayer = playerManager.GetReplayPlayerByClientId(playerState.OwnerClientId);
+                Player replayPlayer = GameAccess.GetReplayPlayerByClientId(playerState.OwnerClientId);
                 if (replayPlayer == null)
                 {
                     continue;
@@ -322,22 +315,65 @@ namespace PuckReplayMod
 
         private void ApplyPlayerState(Player replayPlayer, PlayerSnapshotPayload playerState)
         {
-            replayPlayer.GameState.Value = BuildPlayerGameState(playerState);
-            replayPlayer.Handedness.Value = ParseEnum(playerState.Handedness, PlayerHandedness.Right);
-            replayPlayer.SteamId.Value = ToFixedString(playerState.SteamId);
-            replayPlayer.Username.Value = ToFixedString(playerState.Username);
-            replayPlayer.Number.Value = playerState.Number;
-            replayPlayer.PatreonLevel.Value = playerState.PatreonLevel;
-            replayPlayer.AdminLevel.Value = playerState.AdminLevel;
-            replayPlayer.Goals.Value = Math.Max(0, playerState.Goals);
-            replayPlayer.Assists.Value = Math.Max(0, playerState.Assists);
-            replayPlayer.IsMuted.Value = playerState.IsMuted;
-            if (playerState.Customization != null)
-            {
-                replayPlayer.CustomizationState.Value = BuildCustomizationState(playerState.Customization);
-            }
+            GameAccess.WriteReplayPlayerValues(
+                replayPlayer,
+                BuildPlayerGameState(playerState),
+                new GameAccess.PlayerValues
+                {
+                    Handedness = ParseEnum(playerState.Handedness, PlayerHandedness.Right),
+                    SteamId = playerState.SteamId,
+                    Username = playerState.Username,
+                    Number = playerState.Number,
+                    PatreonLevel = playerState.PatreonLevel,
+                    AdminLevel = playerState.AdminLevel,
+                    Goals = Math.Max(0, playerState.Goals),
+                    Assists = Math.Max(0, playerState.Assists),
+                    IsMuted = playerState.IsMuted,
+                    CustomizationState = playerState.Customization != null ? BuildCustomizationState(playerState.Customization) : default(PlayerCustomizationState)
+                },
+                playerState.Customization != null);
         }
 
+#if PUCK_B1551
+        // B1551 builds the scoreboard, the minimap and the name tags again from PlayerRegistry and
+        // PuckRegistry each time it renders them. The minimap and the name tags already include the
+        // replay objects, and ScoreboardRenderDuringReplayPatch puts the replay players on the
+        // scoreboard. So nothing is added or removed by hand here; only the mod's own map is kept.
+        private void EnsureScoreboardPlayer(ulong originalOwnerClientId, Player replayPlayer)
+        {
+            this.scoreboardPlayers[originalOwnerClientId] = replayPlayer;
+        }
+
+        private void RemoveScoreboardPlayers()
+        {
+            this.scoreboardPlayers.Clear();
+        }
+
+        private void RemoveScoreboardPlayer(ulong originalOwnerClientId)
+        {
+            this.scoreboardPlayers.Remove(originalOwnerClientId);
+        }
+
+        public static void RemoveAllReplayPlayersFromScoreboard()
+        {
+        }
+
+        public static void RemoveLocalNonReplayPlayerFromScoreboard()
+        {
+        }
+
+        public static void RemoveAllReplayObjectsFromMinimap()
+        {
+        }
+
+        public static void RemoveAllReplayObjectsFromPlayerUsernames()
+        {
+        }
+
+        public static void EnsureReplayObjectsOnMinimap()
+        {
+        }
+#else
         private void EnsureScoreboardPlayer(ulong originalOwnerClientId, Player replayPlayer)
         {
             UIManager uiManager = MonoBehaviourSingleton<UIManager>.Instance;
@@ -616,6 +652,7 @@ namespace PuckReplayMod
                 puckRows.Remove(puck);
             }
         }
+#endif
 
         private static bool IsReplayOrDestroyedPlayer(Player player)
         {
@@ -626,7 +663,7 @@ namespace PuckReplayMod
 
             try
             {
-                return player.IsReplay != null && player.IsReplay.Value;
+                return GameAccess.IsReplayPlayer(player);
             }
             catch
             {
@@ -643,7 +680,7 @@ namespace PuckReplayMod
 
             try
             {
-                return player.IsLocalPlayer && (player.IsReplay == null || !player.IsReplay.Value);
+                return player.IsLocalPlayer && !GameAccess.IsReplayPlayer(player);
             }
             catch
             {
@@ -660,7 +697,7 @@ namespace PuckReplayMod
 
             try
             {
-                return body.Player.IsReplay != null && body.Player.IsReplay.Value;
+                return GameAccess.IsReplayPlayer(body.Player);
             }
             catch
             {
@@ -677,7 +714,7 @@ namespace PuckReplayMod
 
             try
             {
-                return puck.IsReplay != null && puck.IsReplay.Value;
+                return GameAccess.IsReplayPuck(puck);
             }
             catch
             {
@@ -687,7 +724,7 @@ namespace PuckReplayMod
 
         private void ClearChatMessages()
         {
-            ChatManager chatManager = NetworkBehaviourSingleton<ChatManager>.Instance;
+            ChatManager chatManager = GameAccess.ChatManager;
             if (chatManager != null)
             {
                 chatManager.ClearChatMessages();
@@ -696,7 +733,7 @@ namespace PuckReplayMod
 
             if (this.replayChatMessages.Count > 0)
             {
-                EventManager.TriggerEvent("Event_OnChatMessagesCleared", null);
+                GameAccess.ClearChatMessagesInUi();
             }
         }
 

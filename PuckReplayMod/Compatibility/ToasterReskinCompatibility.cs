@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
@@ -76,18 +77,14 @@ namespace PuckReplayMod
 
             int bodyCount = 0;
             int stickCount = 0;
-            PlayerManager playerManager = this.CountReplayObjects(out bodyCount, out stickCount);
-            if (playerManager == null)
-            {
-                return;
-            }
+            List<Player> replayPlayers = this.CountReplayObjects(out bodyCount, out stickCount);
 
             this.lastReplayBodyCount = bodyCount;
             this.lastReplayStickCount = stickCount;
 
             int appliedPlayers = 0;
             int appliedSticks = 0;
-            foreach (Player player in playerManager.GetReplayPlayers())
+            foreach (Player player in replayPlayers)
             {
                 if (player == null)
                 {
@@ -150,17 +147,12 @@ namespace PuckReplayMod
             return false;
         }
 
-        private PlayerManager CountReplayObjects(out int bodyCount, out int stickCount)
+        private List<Player> CountReplayObjects(out int bodyCount, out int stickCount)
         {
             bodyCount = 0;
             stickCount = 0;
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return null;
-            }
-
-            foreach (Player player in playerManager.GetReplayPlayers())
+            List<Player> replayPlayers = GameAccess.GetReplayPlayers();
+            foreach (Player player in replayPlayers)
             {
                 if (player == null)
                 {
@@ -178,7 +170,7 @@ namespace PuckReplayMod
                 }
             }
 
-            return playerManager;
+            return replayPlayers;
         }
 
         private static string GetInnermostMessage(Exception exception)

@@ -18,6 +18,7 @@ namespace PuckReplayMod
         private readonly List<Player> activeBodyPlayers = new List<Player>(16);
         private readonly List<Puck> activePucks = new List<Puck>(16);
         private readonly List<Task<ReplaySaveResult>> pendingSaveTasks = new List<Task<ReplaySaveResult>>();
+        private readonly GameEventSubscriptions gameEvents = new GameEventSubscriptions();
 
         private ReplaySessionData currentSession;
         private ReplayChunkedRecordingWriter currentWriter;
@@ -537,76 +538,38 @@ namespace PuckReplayMod
 
         private void Subscribe()
         {
-            EventManager.AddEventListener("Event_OnClientStopped", this.Event_OnClientStopped);
+            this.gameEvents.ClientStopped(this.OnClientStopped);
             if (this.isDedicatedServer)
             {
-                EventManager.AddEventListener("Event_Server_OnServerStopped", this.Event_Server_OnServerStopped);
+                this.gameEvents.ServerStopped(this.OnServerStopped);
             }
-            EventManager.AddEventListener("Event_Everyone_OnGameStateChanged", this.Event_Everyone_OnGameStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerSpawned", this.Event_Everyone_OnPlayerSpawned);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerDespawned", this.Event_Everyone_OnPlayerDespawned);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerGameStateChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerCustomizationStateChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerHandednessChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerUsernameChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerNumberChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerGoalsChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerAssistsChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnGoalScored", this.Event_Everyone_OnGoalScored);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerPositionChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerPatreonLevelChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerAdminLevelChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerSteamIdChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerIsMutedChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerBodySpawned", this.Event_Everyone_OnPlayerBodySpawned);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerBodyDespawned", this.Event_Everyone_OnPlayerBodyDespawned);
-            EventManager.AddEventListener("Event_Everyone_OnStickSpawned", this.Event_Everyone_OnStickSpawned);
-            EventManager.AddEventListener("Event_Everyone_OnStickDespawned", this.Event_Everyone_OnStickDespawned);
-            EventManager.AddEventListener("Event_Everyone_OnPuckSpawned", this.Event_Everyone_OnPuckSpawned);
-            EventManager.AddEventListener("Event_Everyone_OnPuckDespawned", this.Event_Everyone_OnPuckDespawned);
-            EventManager.AddEventListener("Event_OnChatMessageAdded", this.Event_OnChatMessageAdded);
+            this.gameEvents.GameStateChanged(this.OnGameStateChanged);
+            this.gameEvents.PlayerSpawned(this.OnPlayerSpawned);
+            this.gameEvents.PlayerDespawned(this.OnPlayerDespawned);
+            this.gameEvents.PlayerStateChanged(this.OnPlayerStateChanged);
+            this.gameEvents.GoalScored(this.OnGoalScored);
+            this.gameEvents.PlayerBodySpawned(this.OnPlayerBodySpawned);
+            this.gameEvents.PlayerBodyDespawned(this.OnPlayerBodyDespawned);
+            this.gameEvents.StickSpawned(this.OnStickSpawned);
+            this.gameEvents.StickDespawned(this.OnStickDespawned);
+            this.gameEvents.PuckSpawned(this.OnPuckSpawned);
+            this.gameEvents.PuckDespawned(this.OnPuckDespawned);
+            this.gameEvents.ChatMessageAdded(this.OnChatMessageAdded);
         }
 
         private void Unsubscribe()
         {
-            EventManager.RemoveEventListener("Event_OnClientStopped", this.Event_OnClientStopped);
-            if (this.isDedicatedServer)
-            {
-                EventManager.RemoveEventListener("Event_Server_OnServerStopped", this.Event_Server_OnServerStopped);
-            }
-            EventManager.RemoveEventListener("Event_Everyone_OnGameStateChanged", this.Event_Everyone_OnGameStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerSpawned", this.Event_Everyone_OnPlayerSpawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerDespawned", this.Event_Everyone_OnPlayerDespawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerGameStateChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerCustomizationStateChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerHandednessChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerUsernameChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerNumberChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerGoalsChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerAssistsChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnGoalScored", this.Event_Everyone_OnGoalScored);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerPositionChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerPatreonLevelChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerAdminLevelChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerSteamIdChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerIsMutedChanged", this.Event_Everyone_OnPlayerStateChanged);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerBodySpawned", this.Event_Everyone_OnPlayerBodySpawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnPlayerBodyDespawned", this.Event_Everyone_OnPlayerBodyDespawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnStickSpawned", this.Event_Everyone_OnStickSpawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnStickDespawned", this.Event_Everyone_OnStickDespawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnPuckSpawned", this.Event_Everyone_OnPuckSpawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnPuckDespawned", this.Event_Everyone_OnPuckDespawned);
-            EventManager.RemoveEventListener("Event_OnChatMessageAdded", this.Event_OnChatMessageAdded);
+            this.gameEvents.Dispose();
         }
 
-        private void Event_OnClientStopped(Dictionary<string, object> message)
+        private void OnClientStopped()
         {
             this.autoRecordingPausedByManualStop = false;
             this.StopRecording(true, "client stopped");
             this.ClearActiveObjects();
         }
 
-        private void Event_Server_OnServerStopped(Dictionary<string, object> message)
+        private void OnServerStopped()
         {
             // On a dedicated server there is no client lifecycle, so the server stopping is
             // the signal to flush and save the match currently being recorded.
@@ -616,7 +579,7 @@ namespace PuckReplayMod
             this.ClearActiveObjects();
         }
 
-        private void Event_Everyone_OnGameStateChanged(Dictionary<string, object> message)
+        private void OnGameStateChanged()
         {
             GameStatePayload gameState = this.BuildGameState();
             string previousPhase = this.lastObservedPhase;
@@ -648,9 +611,8 @@ namespace PuckReplayMod
             }
         }
 
-        private void Event_Everyone_OnPlayerSpawned(Dictionary<string, object> message)
+        private void OnPlayerSpawned(Player player)
         {
-            Player player = message["player"] as Player;
             if (!this.EnsureRecording("player observed"))
             {
                 return;
@@ -668,9 +630,8 @@ namespace PuckReplayMod
             this.RequestScoreboardSnapshot();
         }
 
-        private void Event_Everyone_OnPlayerDespawned(Dictionary<string, object> message)
+        private void OnPlayerDespawned(Player player)
         {
-            Player player = message["player"] as Player;
             this.RemoveActivePlayer(player);
             if (!this.ShouldSkipPlayer(player))
             {
@@ -684,9 +645,8 @@ namespace PuckReplayMod
             this.StopRecordingIfNoPlayersRemain(player);
         }
 
-        private void Event_Everyone_OnPlayerStateChanged(Dictionary<string, object> message)
+        private void OnPlayerStateChanged(Player player)
         {
-            Player player = message["player"] as Player;
             if (this.ShouldSkipPlayer(player))
             {
                 return;
@@ -701,20 +661,19 @@ namespace PuckReplayMod
             this.RequestScoreboardSnapshot();
         }
 
-        private void Event_Everyone_OnGoalScored(Dictionary<string, object> message)
+        private void OnGoalScored(GoalScoredInfo goal)
         {
             if (!this.EnsureRecording("goal observed"))
             {
                 return;
             }
 
-            this.RecordEvent("GoalScored", this.BuildGoalScoredPayload(message));
+            this.RecordEvent("GoalScored", this.BuildGoalScoredPayload(goal));
             this.RequestScoreboardSnapshot();
         }
 
-        private void Event_Everyone_OnPlayerBodySpawned(Dictionary<string, object> message)
+        private void OnPlayerBodySpawned(PlayerBody playerBody)
         {
-            PlayerBody playerBody = message["playerBody"] as PlayerBody;
             if (!this.ShouldSkipPlayerBody(playerBody))
             {
                 this.AddActivePlayer(playerBody.Player);
@@ -739,9 +698,8 @@ namespace PuckReplayMod
             });
         }
 
-        private void Event_Everyone_OnPlayerBodyDespawned(Dictionary<string, object> message)
+        private void OnPlayerBodyDespawned(PlayerBody playerBody)
         {
-            PlayerBody playerBody = message["playerBody"] as PlayerBody;
             if (playerBody != null)
             {
                 this.RemoveActivePlayer(playerBody.Player);
@@ -761,9 +719,8 @@ namespace PuckReplayMod
             });
         }
 
-        private void Event_Everyone_OnStickSpawned(Dictionary<string, object> message)
+        private void OnStickSpawned(Stick stick)
         {
-            Stick stick = message["stick"] as Stick;
             if (stick == null || this.ShouldSkipPlayer(stick.Player))
             {
                 return;
@@ -787,9 +744,8 @@ namespace PuckReplayMod
             });
         }
 
-        private void Event_Everyone_OnStickDespawned(Dictionary<string, object> message)
+        private void OnStickDespawned(Stick stick)
         {
-            Stick stick = message["stick"] as Stick;
             if (stick == null || this.ShouldSkipPlayer(stick.Player))
             {
                 return;
@@ -803,9 +759,8 @@ namespace PuckReplayMod
             });
         }
 
-        private void Event_Everyone_OnPuckSpawned(Dictionary<string, object> message)
+        private void OnPuckSpawned(Puck puck)
         {
-            Puck puck = message["puck"] as Puck;
             if (!this.ShouldSkipPuck(puck))
             {
                 this.AddActivePuck(puck);
@@ -829,9 +784,8 @@ namespace PuckReplayMod
             });
         }
 
-        private void Event_Everyone_OnPuckDespawned(Dictionary<string, object> message)
+        private void OnPuckDespawned(Puck puck)
         {
-            Puck puck = message["puck"] as Puck;
             this.RemoveActivePuck(puck);
             if (this.ShouldSkipPuck(puck))
             {
@@ -846,14 +800,13 @@ namespace PuckReplayMod
             });
         }
 
-        private void Event_OnChatMessageAdded(Dictionary<string, object> message)
+        private void OnChatMessageAdded(ChatMessage chatMessage)
         {
             if (!this.EnsureRecording("chat observed"))
             {
                 return;
             }
 
-            ChatMessage chatMessage = message["chatMessage"] as ChatMessage;
             if (chatMessage == null)
             {
                 return;
@@ -1017,18 +970,19 @@ namespace PuckReplayMod
                 }
 
                 PlayerBody playerBody = player.PlayerBody;
+                GameAccess.BodyValues bodyValues = GameAccess.ReadBodyValues(playerBody);
                 frame.PlayerBodies.Add(new PlayerBodyTransformPayload
                 {
                     OwnerClientId = player.OwnerClientId,
                     Position = Vector3Dto.From(playerBody.transform.position),
                     Rotation = QuaternionDto.From(playerBody.transform.rotation),
-                    Stamina = playerBody.Stamina.Value,
-                    Speed = playerBody.Speed.Value,
-                    IsSprinting = playerBody.IsSprinting.Value,
-                    IsSliding = playerBody.IsSliding.Value,
-                    IsStopping = playerBody.IsStopping.Value,
-                    IsExtendedLeft = playerBody.IsExtendedLeft.Value,
-                    IsExtendedRight = playerBody.IsExtendedRight.Value
+                    Stamina = bodyValues.Stamina,
+                    Speed = bodyValues.Speed,
+                    IsSprinting = bodyValues.IsSprinting,
+                    IsSliding = bodyValues.IsSliding,
+                    IsStopping = bodyValues.IsStopping,
+                    IsExtendedLeft = bodyValues.IsExtendedLeft,
+                    IsExtendedRight = bodyValues.IsExtendedRight
                 });
 
                 if (player.Stick)
@@ -1077,42 +1031,38 @@ namespace PuckReplayMod
                 GameState = this.BuildGameState()
             };
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager != null)
+            foreach (Player player in GameAccess.GetPlayers())
             {
-                foreach (Player player in playerManager.GetPlayers(false))
+                if (this.ShouldSkipPlayer(player))
                 {
-                    if (this.ShouldSkipPlayer(player))
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    snapshot.Players.Add(this.BuildPlayerSnapshot(player));
-                    if (player.PlayerBody)
+                snapshot.Players.Add(this.BuildPlayerSnapshot(player));
+                if (player.PlayerBody)
+                {
+                    snapshot.PlayerBodies.Add(new BodyLifecyclePayload
                     {
-                        snapshot.PlayerBodies.Add(new BodyLifecyclePayload
-                        {
-                            OwnerClientId = player.OwnerClientId,
-                            Position = Vector3Dto.From(player.PlayerBody.transform.position),
-                            Rotation = QuaternionDto.From(player.PlayerBody.transform.rotation),
-                            Player = this.BuildPlayerSnapshot(player)
-                        });
-                    }
+                        OwnerClientId = player.OwnerClientId,
+                        Position = Vector3Dto.From(player.PlayerBody.transform.position),
+                        Rotation = QuaternionDto.From(player.PlayerBody.transform.rotation),
+                        Player = this.BuildPlayerSnapshot(player)
+                    });
+                }
 
-                    if (player.Stick)
+                if (player.Stick)
+                {
+                    snapshot.Sticks.Add(new StickSnapshotPayload
                     {
-                        snapshot.Sticks.Add(new StickSnapshotPayload
-                        {
-                            OwnerClientId = player.OwnerClientId,
-                            Position = Vector3Dto.From(player.Stick.transform.position),
-                            Rotation = QuaternionDto.From(player.Stick.transform.rotation)
-                        });
-                    }
+                        OwnerClientId = player.OwnerClientId,
+                        Position = Vector3Dto.From(player.Stick.transform.position),
+                        Rotation = QuaternionDto.From(player.Stick.transform.rotation)
+                    });
+                }
 
-                    if (player.PlayerInput)
-                    {
-                        snapshot.PlayerInputs.Add(this.BuildPlayerInputSnapshot(player));
-                    }
+                if (player.PlayerInput)
+                {
+                    snapshot.PlayerInputs.Add(this.BuildPlayerInputSnapshot(player));
                 }
             }
 
@@ -1153,18 +1103,13 @@ namespace PuckReplayMod
             };
         }
 
-        private GoalScoredPayload BuildGoalScoredPayload(Dictionary<string, object> message)
+        private GoalScoredPayload BuildGoalScoredPayload(GoalScoredInfo goal)
         {
-            PlayerTeam byTeam = PlayerTeam.None;
-            if (message != null && message.ContainsKey("byTeam") && message["byTeam"] is PlayerTeam)
-            {
-                byTeam = (PlayerTeam)message["byTeam"];
-            }
-
-            Player scorer = message != null && message.ContainsKey("goalPlayer") ? message["goalPlayer"] as Player : null;
-            Player assist = message != null && message.ContainsKey("assistPlayer") ? message["assistPlayer"] as Player : null;
-            Player secondAssist = message != null && message.ContainsKey("secondAssistPlayer") ? message["secondAssistPlayer"] as Player : null;
-            Puck puck = message != null && message.ContainsKey("puck") ? message["puck"] as Puck : null;
+            PlayerTeam byTeam = goal.ByTeam;
+            Player scorer = goal.GoalPlayer;
+            Player assist = goal.AssistPlayer;
+            Player secondAssist = goal.SecondAssistPlayer;
+            Puck puck = goal.Puck;
 
             int blueScore;
             int redScore;
@@ -1186,21 +1131,21 @@ namespace PuckReplayMod
 
         private void GetProjectedScoreAfterGoal(PlayerTeam byTeam, out int blueScore, out int redScore)
         {
-            GameManager gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
-            if (gameManager == null || gameManager.GameState == null)
+            GameState gameState;
+            if (!GameAccess.TryGetGameState(out gameState))
             {
                 blueScore = 0;
                 redScore = 0;
                 return;
             }
 
-            blueScore = gameManager.BlueScore;
-            redScore = gameManager.RedScore;
-            if (byTeam == PlayerTeam.Blue && gameManager.Phase != GamePhase.BlueScore)
+            blueScore = gameState.BlueScore;
+            redScore = gameState.RedScore;
+            if (byTeam == PlayerTeam.Blue && gameState.Phase != GamePhase.BlueScore)
             {
                 blueScore++;
             }
-            else if (byTeam == PlayerTeam.Red && gameManager.Phase != GamePhase.RedScore)
+            else if (byTeam == PlayerTeam.Red && gameState.Phase != GamePhase.RedScore)
             {
                 redScore++;
             }
@@ -1219,23 +1164,24 @@ namespace PuckReplayMod
                 positionName = player.PlayerPosition.Name.ToString();
             }
 
+            GameAccess.PlayerValues values = GameAccess.ReadPlayerValues(player);
             return new PlayerSnapshotPayload
             {
                 OwnerClientId = player.OwnerClientId,
-                SteamId = player.SteamId.Value.ToString(),
-                Username = player.Username.Value.ToString(),
-                Number = player.Number.Value,
-                Goals = player.Goals.Value,
-                Assists = player.Assists.Value,
-                PatreonLevel = player.PatreonLevel.Value,
-                AdminLevel = player.AdminLevel.Value,
+                SteamId = values.SteamId,
+                Username = values.Username,
+                Number = values.Number,
+                Goals = values.Goals,
+                Assists = values.Assists,
+                PatreonLevel = values.PatreonLevel,
+                AdminLevel = values.AdminLevel,
                 Phase = player.Phase.ToString(),
                 Team = player.Team.ToString(),
                 Role = player.Role.ToString(),
-                Handedness = player.Handedness.Value.ToString(),
+                Handedness = values.Handedness.ToString(),
                 PositionName = positionName,
-                IsMuted = player.IsMuted.Value,
-                Customization = BuildCustomizationSnapshot(player.CustomizationState.Value)
+                IsMuted = values.IsMuted,
+                Customization = BuildCustomizationSnapshot(values.CustomizationState)
             };
         }
 
@@ -1271,20 +1217,20 @@ namespace PuckReplayMod
 
         private GameStatePayload BuildGameState()
         {
-            GameManager gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
-            if (gameManager == null || gameManager.GameState == null)
+            GameState gameState;
+            if (!GameAccess.TryGetGameState(out gameState))
             {
                 return new GameStatePayload();
             }
 
             return new GameStatePayload
             {
-                Phase = gameManager.Phase.ToString(),
-                Tick = gameManager.Tick,
-                Period = gameManager.Period,
-                BlueScore = gameManager.BlueScore,
-                RedScore = gameManager.RedScore,
-                IsOvertime = gameManager.IsOvertime
+                Phase = gameState.Phase.ToString(),
+                Tick = gameState.Tick,
+                Period = gameState.Period,
+                BlueScore = gameState.BlueScore,
+                RedScore = gameState.RedScore,
+                IsOvertime = gameState.IsOvertime
             };
         }
 
@@ -1300,13 +1246,7 @@ namespace PuckReplayMod
                 return;
             }
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return;
-            }
-
-            List<Player> players = playerManager.GetPlayers(false);
+            IReadOnlyList<Player> players = GameAccess.GetPlayers();
             ScoreboardSnapshotPayload snapshot = new ScoreboardSnapshotPayload(players.Count);
             foreach (Player player in players)
             {
@@ -1388,22 +1328,14 @@ namespace PuckReplayMod
         {
             this.ClearActiveObjects();
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager != null)
+            foreach (Player player in GameAccess.GetSpawnedPlayers())
             {
-                foreach (Player player in playerManager.GetSpawnedPlayers(false))
-                {
-                    this.AddActivePlayer(player);
-                }
+                this.AddActivePlayer(player);
             }
 
-            PuckManager puckManager = MonoBehaviourSingleton<PuckManager>.Instance;
-            if (puckManager != null)
+            foreach (Puck puck in GameAccess.GetPucks())
             {
-                foreach (Puck puck in puckManager.GetPucks(false))
-                {
-                    this.AddActivePuck(puck);
-                }
+                this.AddActivePuck(puck);
             }
         }
 
@@ -1614,13 +1546,7 @@ namespace PuckReplayMod
 
         private bool HasAnyConnectedPlayer(Player excludedPlayer)
         {
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return false;
-            }
-
-            List<Player> players = playerManager.GetPlayers(false);
+            IReadOnlyList<Player> players = GameAccess.GetPlayers();
             for (int i = 0; i < players.Count; i++)
             {
                 Player player = players[i];
@@ -1647,13 +1573,13 @@ namespace PuckReplayMod
 
         private bool IsGameInProgress()
         {
-            GameManager gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
-            if (gameManager == null || gameManager.GameState == null || gameManager.Period <= 0)
+            GameState gameState;
+            if (!GameAccess.TryGetGameState(out gameState) || gameState.Period <= 0)
             {
                 return false;
             }
 
-            GamePhase phase = gameManager.Phase;
+            GamePhase phase = gameState.Phase;
             return phase != GamePhase.None &&
                 phase != GamePhase.Warmup &&
                 phase != GamePhase.PreGame &&
@@ -1669,13 +1595,7 @@ namespace PuckReplayMod
                 return true;
             }
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return false;
-            }
-
-            return playerManager.GetPlayers(false).Count >= minimumPlayers;
+            return GameAccess.GetPlayers().Count >= minimumPlayers;
         }
 
         private static bool IsAutomaticRecordingEnabled(ReplayModSettings settings)
@@ -1685,31 +1605,28 @@ namespace PuckReplayMod
 
         private bool ShouldSkipPlayer(Player player)
         {
-            return player == null || player.IsReplay.Value;
+            return player == null || GameAccess.IsReplayPlayer(player);
         }
 
         private bool ShouldSkipPlayerBody(PlayerBody playerBody)
         {
-            return playerBody == null || playerBody.Player == null || playerBody.Player.IsReplay.Value;
+            return playerBody == null || playerBody.Player == null || GameAccess.IsReplayPlayer(playerBody.Player);
         }
 
         private bool ShouldSkipPuck(Puck puck)
         {
-            return puck == null || puck.IsReplay.Value;
+            return puck == null || GameAccess.IsReplayPuck(puck);
         }
 
         private string GetServerName()
         {
             try
             {
-                ServerManager serverManager = NetworkBehaviourSingleton<ServerManager>.Instance;
-                if (serverManager != null && serverManager.Server != null)
+                ServerManager serverManager = GameAccess.ServerManager;
+                string value = GameAccess.GetReplicatedServerName();
+                if (!string.IsNullOrEmpty(value))
                 {
-                    string value = serverManager.Server.Value.Name.Value.ToString();
-                    if (!string.IsNullOrEmpty(value))
-                    {
-                        return value;
-                    }
+                    return value;
                 }
 
                 // On a dedicated server the replicated Server value may be empty, so fall back to
@@ -1735,11 +1652,10 @@ namespace PuckReplayMod
 
             try
             {
-                PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-                Player localPlayer = playerManager != null ? playerManager.GetLocalPlayer() : null;
+                Player localPlayer = GameAccess.LocalPlayer;
                 if (localPlayer != null)
                 {
-                    return localPlayer.Username.Value.ToString();
+                    return GameAccess.GetUsername(localPlayer);
                 }
             }
             catch

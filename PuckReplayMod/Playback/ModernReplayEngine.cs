@@ -755,29 +755,20 @@ namespace PuckReplayMod
                 return;
             }
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager == null)
-            {
-                return;
-            }
-
-            playerManager.Server_SpawnPlayer(
+            // Replay players are owned by recordedClientId + 1337; the lookup is the only way back
+            // to the instance on older builds, and it allocates, so the result is cached for the
+            // whole playback rather than re-queried per entity per frame.
+            Player player = GameAccess.SpawnReplayPlayer(
                 snapshot.OwnerClientId,
                 ReplayPayloadConversions.BuildGameState(snapshot),
                 ReplayPayloadConversions.BuildCustomizationState(snapshot),
                 ReplayPayloadConversions.ParseEnum(snapshot.Handedness, PlayerHandedness.Right),
-                snapshot.SteamId ?? string.Empty,
-                snapshot.Username ?? string.Empty,
+                snapshot.SteamId,
+                snapshot.Username,
                 snapshot.Number,
                 snapshot.PatreonLevel,
                 snapshot.AdminLevel,
-                snapshot.IsMuted,
-                true);
-
-            // Replay players are owned by recordedClientId + 1337; the manager's lookup is the only
-            // way back to the instance, and it allocates, so the result is cached for the whole
-            // playback rather than re-queried per entity per frame.
-            Player player = playerManager.GetReplayPlayerByClientId(snapshot.OwnerClientId);
+                snapshot.IsMuted);
             if (player != null)
             {
                 this.playersByRecordedClientId[snapshot.OwnerClientId] = player;
@@ -846,10 +837,12 @@ namespace PuckReplayMod
             // pads and no jersey (customization is skipped while Team is None).
             if (body.Player != null)
             {
-                player.GameState.Value = ReplayPayloadConversions.BuildGameState(body.Player);
-                player.CustomizationState.Value = ReplayPayloadConversions.BuildCustomizationState(body.Player);
-                player.Username.Value = new FixedString32Bytes(body.Player.Username ?? string.Empty);
-                player.Number.Value = body.Player.Number;
+                GameAccess.WriteReplayBodySpawnState(
+                    player,
+                    ReplayPayloadConversions.BuildGameState(body.Player),
+                    ReplayPayloadConversions.BuildCustomizationState(body.Player),
+                    body.Player.Username,
+                    body.Player.Number);
             }
 
             player.Server_SpawnPlayerBody(
@@ -925,15 +918,9 @@ namespace PuckReplayMod
                 return;
             }
 
-            PuckManager puckManager = MonoBehaviourSingleton<PuckManager>.Instance;
-            if (puckManager == null)
-            {
-                return;
-            }
-
             Vector3 position = ReplayPayloadConversions.ToVector3(snapshot.Position);
             Quaternion rotation = ReplayPayloadConversions.ToQuaternion(snapshot.Rotation);
-            Puck puck = puckManager.Server_SpawnPuck(position, rotation, true);
+            Puck puck = GameAccess.SpawnReplayPuck(position, rotation);
             if (puck == null)
             {
                 return;
@@ -960,11 +947,7 @@ namespace PuckReplayMod
             }
 
             this.pucksByRecordedNetworkObjectId.Remove(snapshot.NetworkObjectId);
-            PuckManager puckManager = MonoBehaviourSingleton<PuckManager>.Instance;
-            if (puck != null && puckManager != null)
-            {
-                puckManager.Server_DespawnPuck(puck);
-            }
+            GameAccess.DespawnPuck(puck);
         }
 
         private void DespawnWorld()
@@ -972,43 +955,32 @@ namespace PuckReplayMod
             this.playersByRecordedClientId.Clear();
             this.pucksByRecordedNetworkObjectId.Clear();
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (playerManager != null)
+            foreach (Player replayPlayer in GameAccess.GetReplayPlayers())
             {
-                foreach (Player replayPlayer in playerManager.GetReplayPlayers())
+                if (replayPlayer == null)
                 {
-                    if (replayPlayer == null)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    if (replayPlayer.PlayerBody != null)
-                    {
-                        replayPlayer.Server_DespawnPlayerBody();
-                    }
+                if (replayPlayer.PlayerBody != null)
+                {
+                    replayPlayer.Server_DespawnPlayerBody();
+                }
 
-                    if (replayPlayer.Stick != null)
-                    {
-                        replayPlayer.Server_DespawnStick();
-                    }
+                if (replayPlayer.Stick != null)
+                {
+                    replayPlayer.Server_DespawnStick();
+                }
 
-                    if (replayPlayer.NetworkObject != null && replayPlayer.NetworkObject.IsSpawned)
-                    {
-                        replayPlayer.NetworkObject.Despawn();
-                    }
+                if (replayPlayer.NetworkObject != null && replayPlayer.NetworkObject.IsSpawned)
+                {
+                    replayPlayer.NetworkObject.Despawn();
                 }
             }
 
-            PuckManager puckManager = MonoBehaviourSingleton<PuckManager>.Instance;
-            if (puckManager != null)
+            foreach (Puck replayPuck in GameAccess.GetReplayPucks())
             {
-                foreach (Puck replayPuck in puckManager.GetReplayPucks())
-                {
-                    if (replayPuck != null)
-                    {
-                        puckManager.Server_DespawnPuck(replayPuck);
-                    }
-                }
+                GameAccess.DespawnPuck(replayPuck);
             }
         }
 
@@ -1020,8 +992,7 @@ namespace PuckReplayMod
                 return player;
             }
 
-            PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-            player = playerManager != null ? playerManager.GetReplayPlayerByClientId(recordedClientId) : null;
+            player = GameAccess.GetReplayPlayerByClientId(recordedClientId);
             if (player != null)
             {
                 this.playersByRecordedClientId[recordedClientId] = player;
@@ -1050,13 +1021,16 @@ namespace PuckReplayMod
                     continue;
                 }
 
-                player.PlayerBody.Stamina.Value = body.Stamina;
-                player.PlayerBody.Speed.Value = body.Speed;
-                player.PlayerBody.IsSprinting.Value = body.IsSprinting;
-                player.PlayerBody.IsSliding.Value = body.IsSliding;
-                player.PlayerBody.IsStopping.Value = body.IsStopping;
-                player.PlayerBody.IsExtendedLeft.Value = body.IsExtendedLeft;
-                player.PlayerBody.IsExtendedRight.Value = body.IsExtendedRight;
+                GameAccess.WriteBodyValues(player.PlayerBody, new GameAccess.BodyValues
+                {
+                    Stamina = body.Stamina,
+                    Speed = body.Speed,
+                    IsSprinting = body.IsSprinting,
+                    IsSliding = body.IsSliding,
+                    IsStopping = body.IsStopping,
+                    IsExtendedLeft = body.IsExtendedLeft,
+                    IsExtendedRight = body.IsExtendedRight
+                });
             }
 
             for (int i = 0; i < frame.PlayerInputs.Count; i++)
