@@ -252,6 +252,23 @@ namespace PuckReplayMod
                 IsSystem = payload.IsSystem
             };
 
+#if PUCK_B1551
+            if (!chatMessage.IsSystem)
+            {
+                // The file has no chat number. Use the last recorded player state.
+                PlayerSnapshotPayload player = this.FindChatPlayer(payload);
+                chatMessage.Number = player != null ? player.Number : 0;
+                if (!chatMessage.Team.HasValue || !Enum.IsDefined(typeof(PlayerTeam), chatMessage.Team.Value))
+                {
+                    chatMessage.Team = ParseEnum(player != null ? player.Team : null, PlayerTeam.Spectator);
+                    if (!Enum.IsDefined(typeof(PlayerTeam), chatMessage.Team.Value))
+                    {
+                        chatMessage.Team = PlayerTeam.Spectator;
+                    }
+                }
+            }
+#endif
+
             ChatManager chatManager = GameAccess.ChatManager;
             if (chatManager != null)
             {
@@ -263,6 +280,24 @@ namespace PuckReplayMod
             GameAccess.AddChatMessageToUi(chatMessage);
             this.replayChatMessages.Add(chatMessage);
         }
+
+#if PUCK_B1551
+        private PlayerSnapshotPayload FindChatPlayer(ChatMessagePayload payload)
+        {
+            bool hasSteamId = !string.IsNullOrEmpty(payload.SteamId) && payload.SteamId != "0";
+            foreach (PlayerSnapshotPayload player in this.playerStates.Values)
+            {
+                if (hasSteamId
+                    ? string.Equals(player.SteamId, payload.SteamId, StringComparison.Ordinal)
+                    : !string.IsNullOrEmpty(payload.Username) && string.Equals(player.Username, payload.Username, StringComparison.Ordinal))
+                {
+                    return player;
+                }
+            }
+
+            return null;
+        }
+#endif
 
         private void ApplyGameState()
         {

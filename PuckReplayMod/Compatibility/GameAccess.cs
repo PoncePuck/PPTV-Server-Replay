@@ -747,6 +747,7 @@ namespace PuckReplayMod
         public static void AddChatMessageToUi(ChatMessage chatMessage)
         {
 #if PUCK_B1551
+            ChatRegistry.Add(chatMessage);
             EventManager.Trigger(new ChatMessageAdded(chatMessage));
 #else
             EventManager.TriggerEvent("Event_OnChatMessageAdded", new Dictionary<string, object>
@@ -759,6 +760,7 @@ namespace PuckReplayMod
         public static void ClearChatMessagesInUi()
         {
 #if PUCK_B1551
+            ChatRegistry.Clear();
             EventManager.Trigger<ChatMessagesCleared>();
 #else
             EventManager.TriggerEvent("Event_OnChatMessagesCleared", null);
@@ -774,8 +776,7 @@ namespace PuckReplayMod
 
             public static T Get()
             {
-                T instance = InstanceField != null ? InstanceField.GetValue(null) as T : null;
-                return instance != null ? instance : UnityEngine.Object.FindAnyObjectByType<T>();
+                return InstanceField != null ? InstanceField.GetValue(null) as T : UnityEngine.Object.FindAnyObjectByType<T>();
             }
         }
 
@@ -785,8 +786,7 @@ namespace PuckReplayMod
 
             public static T Get()
             {
-                T instance = InstanceField != null ? InstanceField.GetValue(null) as T : null;
-                return instance != null ? instance : UnityEngine.Object.FindAnyObjectByType<T>();
+                return InstanceField != null ? InstanceField.GetValue(null) as T : UnityEngine.Object.FindAnyObjectByType<T>();
             }
         }
 
