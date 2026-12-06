@@ -28,12 +28,14 @@
 #   pwsh ./check-references.ps1 -Detailed             # list every site, not just the summary
 param(
   [string]$Libs = "libs_1213",
-  [string]$Dll = "bin/Debug/net4.8/PuckReplayMod.dll",
+  [string]$Dll = "",
+  [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
   [switch]$Detailed
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Dll) { $Dll = "bin/$Configuration/net4.8/PuckReplayMod.dll" }
 if (-not [System.IO.Path]::IsPathRooted($Libs)) { $Libs = Join-Path $root $Libs }
 if (-not [System.IO.Path]::IsPathRooted($Dll)) { $Dll = Join-Path $root $Dll }
 
@@ -83,22 +85,80 @@ function Test-MemberRef($mr, $kind) {
 
 $findings = New-Object System.Collections.Generic.List[object]
 
+function Test-AttributeArgument($argument) {
+  Test-TypeRef $argument.Type
+  if ($argument.Value -is [Mono.Cecil.TypeReference]) { Test-TypeRef $argument.Value }
+  elseif ($argument.Value -is [Mono.Cecil.CustomAttributeArgument]) { Test-AttributeArgument $argument.Value }
+  elseif ($argument.Value -is [Mono.Cecil.CustomAttributeArgument[]]) {
+    foreach ($value in $argument.Value) { Test-AttributeArgument $value }
+  }
+}
+
+function Test-Attributes($provider) {
+  foreach ($attribute in $provider.CustomAttributes) {
+    Test-MemberRef $attribute.Constructor 'ATTRIBUTE'
+    foreach ($argument in $attribute.ConstructorArguments) { Test-AttributeArgument $argument }
+    foreach ($argument in $attribute.Fields) { Test-AttributeArgument $argument.Argument }
+    foreach ($argument in $attribute.Properties) { Test-AttributeArgument $argument.Argument }
+  }
+}
+
+function Test-HarmonyTarget($type) {
+  foreach ($attribute in $type.CustomAttributes) {
+    if ($attribute.AttributeType.FullName -ne 'HarmonyLib.HarmonyPatch') { continue }
+    $targetRef = $null
+    $targetName = $null
+    foreach ($argument in $attribute.ConstructorArguments) {
+      if ($argument.Value -is [Mono.Cecil.TypeReference]) { $targetRef = $argument.Value }
+      elseif ($argument.Type.FullName -eq 'System.String') { $targetName = [string]$argument.Value }
+    }
+    # TargetMethods supplies dynamic targets. This check covers fixed type/name attributes.
+    if ($null -eq $targetRef -or -not $targetName) { continue }
+    $target = $targetRef.Resolve()
+    $candidates = @()
+    while ($null -ne $target -and $candidates.Count -eq 0) {
+      $candidates = @($target.Methods | Where-Object Name -eq $targetName)
+      $target = if ($null -ne $target.BaseType) { $target.BaseType.Resolve() } else { $null }
+    }
+    if ($candidates.Count -eq 0) {
+      [void]$bad.Add("PATCH $($targetRef.FullName)::$targetName")
+      continue
+    }
+    foreach ($patch in $type.Methods) {
+      if (-not @($patch.CustomAttributes | Where-Object { $_.AttributeType.Name -in @('HarmonyPrefix', 'HarmonyPostfix') }).Count) { continue }
+      foreach ($parameter in $patch.Parameters) {
+        if ($parameter.Name.StartsWith('__')) { continue }
+        $matches = @($candidates | Where-Object {
+          @($_.Parameters | Where-Object {
+            $_.Name -eq $parameter.Name -and
+            $_.ParameterType.FullName.TrimEnd('&') -eq $parameter.ParameterType.FullName.TrimEnd('&')
+          }).Count -gt 0
+        })
+        if (-not $matches.Count) { [void]$bad.Add("PATCH binding $($targetRef.FullName)::$targetName -> $($parameter.Name)") }
+      }
+    }
+  }
+}
+
 function Walk-Type($t) {
   $ctx = $t.FullName
 
   $bad.Clear()
   Test-TypeRef $t.BaseType
   foreach ($i in $t.Interfaces) { Test-TypeRef $i.InterfaceType }
+  Test-Attributes $t
   if ($bad.Count) { $findings.Add([pscustomobject]@{ Kind = "BASE/IFACE"; Type = $ctx; Member = ""; Refs = @($bad | Sort-Object) }) }
 
   $bad.Clear()
-  foreach ($f in $t.Fields) { Test-TypeRef $f.FieldType }
+  foreach ($f in $t.Fields) { Test-TypeRef $f.FieldType; Test-Attributes $f }
   if ($bad.Count) { $findings.Add([pscustomobject]@{ Kind = "FIELDS"; Type = $ctx; Member = ""; Refs = @($bad | Sort-Object) }) }
 
   foreach ($m in $t.Methods) {
     $bad.Clear()
+    Test-Attributes $m
+    Test-Attributes $m.MethodReturnType
     Test-TypeRef $m.ReturnType
-    foreach ($p in $m.Parameters) { Test-TypeRef $p.ParameterType }
+    foreach ($p in $m.Parameters) { Test-TypeRef $p.ParameterType; Test-Attributes $p }
     if ($m.HasBody) {
       foreach ($v in $m.Body.Variables) { Test-TypeRef $v.VariableType }
       foreach ($ins in $m.Body.Instructions) {
@@ -121,10 +181,58 @@ function Walk-Type($t) {
     if ($bad.Count) { $findings.Add([pscustomobject]@{ Kind = "METHOD"; Type = $ctx; Member = $m.Name; Refs = @($bad | Sort-Object) }) }
   }
 
+  $bad.Clear()
+  foreach ($property in $t.Properties) { Test-Attributes $property }
+  foreach ($event in $t.Events) { Test-Attributes $event }
+  if ($bad.Count) { $findings.Add([pscustomobject]@{ Kind = 'ATTRIBUTE'; Type = $ctx; Member = ''; Refs = @($bad | Sort-Object) }) }
+
+  $bad.Clear()
+  Test-HarmonyTarget $t
+  if ($bad.Count) { $findings.Add([pscustomobject]@{ Kind = 'METHOD'; Type = $ctx; Member = 'Harmony target'; Refs = @($bad | Sort-Object) }) }
+
   foreach ($n in $t.NestedTypes) { Walk-Type $n }
 }
 
 foreach ($t in $asm.MainModule.Types) { if ($t.Name -ne "<Module>") { Walk-Type $t } }
+
+$bad.Clear()
+Test-Attributes $asm
+Test-Attributes $asm.MainModule
+if ($bad.Count) { $findings.Add([pscustomobject]@{ Kind = 'ATTRIBUTE'; Type = '<assembly>'; Member = ''; Refs = @($bad | Sort-Object) }) }
+
+# Check the game signatures used by the replay physics and B1551 host helpers.
+$game = $resolver.Resolve([Mono.Cecil.AssemblyNameReference]::new('Puck', [version]'0.0.0.0'))
+if ((Split-Path $Libs -Leaf) -eq 'libs_1213') {
+  $drive = @($game.MainModule.GetType('SynchronizedObject').Methods | Where-Object {
+    $_.Name -eq 'DriveExternally' -and -not $_.IsStatic -and $_.ReturnType.FullName -eq 'System.Void' -and $_.Parameters.Count -eq 0
+  })
+  if (-not $drive.Count) {
+    $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'SynchronizedObject'; Member = ''; Refs = @('DriveExternally()') })
+  }
+}
+elseif ((Split-Path $Libs -Leaf) -ne 'libs_1153') {
+  $sync = $game.MainModule.GetType('SynchronizedObject')
+  $drive = @($sync.Methods | Where-Object {
+    $_.Name -eq 'DriveExternally' -and -not $_.IsStatic -and $_.ReturnType.FullName -eq 'System.Void' -and
+    $_.Parameters.Count -eq 1 -and $_.Parameters[0].ParameterType.FullName -eq 'SynchronizedObjectDriveCadence'
+  })
+  $cadence = $game.MainModule.GetType('SynchronizedObjectDriveCadence')
+  if (-not $drive.Count -or $null -eq $cadence -or -not @($cadence.Fields | Where-Object Name -eq 'PerFrame').Count) {
+    $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'SynchronizedObject'; Member = ''; Refs = @('DriveExternally(SynchronizedObjectDriveCadence.PerFrame)') })
+  }
+}
+if ((Split-Path $Libs -Leaf) -eq 'libs_1551_1') {
+  $signature = 'System.UInt16,System.String,System.Int32,System.String,System.Boolean,System.Boolean,System.Boolean,System.String'
+  $start = @($game.MainModule.GetType('ServerManager').Methods | Where-Object {
+    $_.Name -eq 'StartHost' -and ($_.Parameters.ParameterType.FullName -join ',') -eq $signature
+  })
+  $core = $resolver.Resolve([Mono.Cecil.AssemblyNameReference]::new('Puck.Core', [version]'0.0.0.0'))
+  $channel = $core.MainModule.GetType('EventManager').NestedTypes | Where-Object Name -eq 'Channel`1'
+  $listeners = @($channel.Fields | Where-Object { $_.Name -eq 'Listeners' -and $_.IsStatic -and $_.FieldType.FullName -eq 'System.Action`1<T>[]' })
+  if (-not $start.Count -or -not $listeners.Count) {
+    $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'GameAccess'; Member = ''; Refs = @('StartHost signature or Channel<T>.Listeners') })
+  }
+}
 
 "=== {0} resolved against {1} ===" -f (Split-Path $Dll -Leaf), (Split-Path $Libs -Leaf)
 
@@ -145,6 +253,7 @@ $unexpected = @($lazy | Where-Object { $legacyOnlyTypes -notcontains $_.Type })
 "FIELDS     (breaks class initialisation)   : {0}" -f $fatal.Where({ $_.Kind -eq "FIELDS" }).Count
 "METHOD     (lazy; legacy-only types)       : {0}" -f ($lazy.Count - $unexpected.Count)
 "METHOD     (lazy; UNEXPECTED types)        : {0}" -f $unexpected.Count
+"ATTRIBUTES / CONTRACTS                    : {0}" -f $fatal.Where({ $_.Kind -in @('ATTRIBUTE', 'CONTRACT') }).Count
 
 if ($fatal.Count -eq 0 -and $unexpected.Count -eq 0) {
   "RESULT: OK"

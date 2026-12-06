@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Two checks that together say "the B1551 DLL is safe on Puck B1551.1".
+# Compile and check the B1551 folder DLL against B1551.1. B1551 is not tested.
 #
 # B1551 removed the string event bus, the singleton Instance properties and the public network
 # variables, so one DLL cannot serve both B1235 and B1551. The B1551 DLL is a separate build of the
@@ -14,13 +14,14 @@
 # Run from the repo root. Non-zero exit means do not ship.
 set -e
 cd "$(dirname "$0")"
+. ./build-options.sh
 
 echo "=== 1/2  compile the B1551 DLL against libs_1551_1 ==="
 dotnet build -p:PuckLibs=libs_1551_1 \
              -p:BaseIntermediateOutputPath=obj_1551_1/ \
              -p:BaseOutputPath=bin_1551_1/ \
-             -p:SkipDeploy=true "$@"
+             -p:SkipDeploy=true -c "$configuration"
 
 echo
 echo "=== 2/2  resolve B1551 DLL references against libs_1551_1 ==="
-pwsh -NoProfile -File ./check-references.ps1 -Libs libs_1551_1 -Dll bin_1551_1/Debug/net4.8/PuckReplayMod.dll
+pwsh -NoProfile -File ./check-references.ps1 -Libs libs_1551_1 -Dll "bin_1551_1/$configuration/net4.8/PuckReplayMod.dll"
