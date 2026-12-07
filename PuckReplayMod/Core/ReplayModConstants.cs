@@ -13,7 +13,7 @@ namespace PuckReplayMod
         // Harmony owner id for THIS fork's patches, scoped to ForkId so it cannot collide with
         // another copy of the mod. See ForeignReplayModGuard.
         public const string HarmonyId = "puck.replaymod." + ForkId;
-        public const string ModVersion = "0.1.8";
+        public const string ModVersion = "0.1.9";
         // Oldest Puck build this mod still runs on. The build actually running is detected at
         // load (GameVersionCompat) and is what gets stamped into a recording's header; this
         // constant is only the fallback for when that detection returns nothing.
