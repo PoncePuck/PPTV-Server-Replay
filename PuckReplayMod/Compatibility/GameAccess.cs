@@ -361,6 +361,14 @@ namespace PuckReplayMod
 #endif
         }
 
+#if PUCK_B1572
+        // The private NetworkVariable of Player that holds the supporter level. B1572 renamed it
+        // from "patreonLevel".
+        public const string PlayerSupporterLevelField = "supporterLevel";
+#elif PUCK_B1551
+        public const string PlayerSupporterLevelField = "patreonLevel";
+#endif
+
         // A plain copy of the per-player values the recorder writes into a snapshot.
         public struct PlayerValues
         {
@@ -369,6 +377,9 @@ namespace PuckReplayMod
             public int Number;
             public int Goals;
             public int Assists;
+            // The replay file keeps the name PatreonLevel. B1572 calls the same value the
+            // supporter level (Player.SupporterLevel); ReadPlayerValues and
+            // WriteReplayPlayerValues map the two names.
             public int PatreonLevel;
             public int AdminLevel;
             public PlayerHandedness Handedness;
@@ -386,7 +397,11 @@ namespace PuckReplayMod
                 Number = player.Number,
                 Goals = player.Goals,
                 Assists = player.Assists,
+#if PUCK_B1572
+                PatreonLevel = player.SupporterLevel,
+#else
                 PatreonLevel = player.PatreonLevel,
+#endif
                 AdminLevel = player.AdminLevel,
                 Handedness = player.Handedness,
                 IsMuted = player.IsMuted,
@@ -431,7 +446,7 @@ namespace PuckReplayMod
             PrivateNetworkVariable<Player, FixedString32Bytes>.Set(player, "steamId", new FixedString32Bytes(values.SteamId ?? string.Empty));
             PrivateNetworkVariable<Player, FixedString32Bytes>.Set(player, "username", new FixedString32Bytes(values.Username ?? string.Empty));
             PrivateNetworkVariable<Player, int>.Set(player, "number", values.Number);
-            PrivateNetworkVariable<Player, int>.Set(player, "patreonLevel", values.PatreonLevel);
+            PrivateNetworkVariable<Player, int>.Set(player, PlayerSupporterLevelField, values.PatreonLevel);
             PrivateNetworkVariable<Player, int>.Set(player, "adminLevel", values.AdminLevel);
             if (writeCustomization)
             {
