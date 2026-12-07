@@ -759,6 +759,19 @@ namespace PuckReplayMod
 #endif
         }
 
+        // True when the local user muted this Steam id. B1572 added a local mute list and drops a
+        // received chat message from a muted player before ChatManager.AddChatMessage. Replay chat
+        // goes to AddChatMessage directly, so playback must do the same check. Older builds have
+        // no mute list.
+        public static bool IsMutedByLocalUser(string steamId)
+        {
+#if PUCK_B1572
+            return !string.IsNullOrEmpty(steamId) && MuteListManager.IsMuted(steamId);
+#else
+            return false;
+#endif
+        }
+
         public static void AddChatMessageToUi(ChatMessage chatMessage)
         {
 #if PUCK_B1551

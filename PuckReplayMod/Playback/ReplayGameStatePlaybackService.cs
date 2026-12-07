@@ -240,6 +240,12 @@ namespace PuckReplayMod
                 return;
             }
 
+            // Obey the local mute list, as the game does for live chat (B1572 and later).
+            if (GameAccess.IsMutedByLocalUser(payload.SteamId))
+            {
+                return;
+            }
+
             ChatMessage chatMessage = new ChatMessage
             {
                 SteamID = string.IsNullOrEmpty(payload.SteamId) ? (FixedString32Bytes?)null : new FixedString32Bytes(payload.SteamId),
