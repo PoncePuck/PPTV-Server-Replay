@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
-# Builds both DLLs, runs every gate, and writes the mod folder to dist/Replay Mod/:
+# Builds the three DLLs, runs every gate, and writes the mod folder to dist/Replay Mod/:
 #
 #   dist/Replay Mod/PuckReplayMod.dll         root DLL: Puck B1153, B1213 and B1235
 #   dist/Replay Mod/B1551/PuckReplayMod.dll   Puck B1551.1 (B1551 is not tested)
+#   dist/Replay Mod/B1572/PuckReplayMod.dll   Puck B1572
 #
 # Up to B1235 the game loads the first DLL in the top folder of the mod only. B1551 loads the DLL
 # in the B<n> folder with the highest n that is not more than the game build, and it blocks a mod
@@ -33,13 +34,16 @@ echo
 sh ./build-1235-gate.sh -c "$configuration"
 echo
 sh ./build-1551-gate.sh -c "$configuration"
+echo
+sh ./build-1572-gate.sh -c "$configuration"
 
 out="dist/Replay Mod"
 rm -rf "$out"
-mkdir -p "$out/B1551"
+mkdir -p "$out/B1551" "$out/B1572"
 cp "bin/$configuration/net4.8/PuckReplayMod.dll" "$out/PuckReplayMod.dll"
 cp "bin_1551_1/$configuration/net4.8/PuckReplayMod.dll" "$out/B1551/PuckReplayMod.dll"
+cp "bin_1572/$configuration/net4.8/PuckReplayMod.dll" "$out/B1572/PuckReplayMod.dll"
 
 echo
 echo "=== package written to $out ==="
-ls -l "$out" "$out/B1551"
+ls -l "$out" "$out/B1551" "$out/B1572"

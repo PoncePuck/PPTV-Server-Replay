@@ -221,7 +221,7 @@ elseif ((Split-Path $Libs -Leaf) -ne 'libs_1153') {
     $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'SynchronizedObject'; Member = ''; Refs = @('DriveExternally(SynchronizedObjectDriveCadence.PerFrame)') })
   }
 }
-if ((Split-Path $Libs -Leaf) -eq 'libs_1551_1') {
+if ((Split-Path $Libs -Leaf) -in @('libs_1551_1', 'libs_1572')) {
   $signature = 'System.UInt16,System.String,System.Int32,System.String,System.Boolean,System.Boolean,System.Boolean,System.String'
   $start = @($game.MainModule.GetType('ServerManager').Methods | Where-Object {
     $_.Name -eq 'StartHost' -and ($_.Parameters.ParameterType.FullName -join ',') -eq $signature
@@ -231,6 +231,27 @@ if ((Split-Path $Libs -Leaf) -eq 'libs_1551_1') {
   $listeners = @($channel.Fields | Where-Object { $_.Name -eq 'Listeners' -and $_.IsStatic -and $_.FieldType.FullName -eq 'System.Action`1<T>[]' })
   if (-not $start.Count -or -not $listeners.Count) {
     $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'GameAccess'; Member = ''; Refs = @('StartHost signature or Channel<T>.Listeners') })
+  }
+
+  # Private members that GameAccess and B1551HarmonyPatches find by name. B1572 renamed the
+  # Player network variable patreonLevel to supporterLevel (GameAccess.PlayerSupporterLevelField).
+  $supporterLevel = if ((Split-Path $Libs -Leaf) -eq 'libs_1572') { 'supporterLevel' } else { 'patreonLevel' }
+  $ui = $resolver.Resolve([Mono.Cecil.AssemblyNameReference]::new('Puck.UI', [version]'0.0.0.0'))
+  $named = @(
+    @($game, 'Player', 'field', @('steamId', 'username', 'number', $supporterLevel, 'adminLevel', 'customizationState')),
+    @($game, 'PlayerBody', 'field', @('stamina', 'speed', 'isSprinting', 'isSliding', 'isStopping', 'isExtendedLeft', 'isExtendedRight')),
+    @($game, 'GameSceneManager', 'field', @('isInitialSceneLoaded')),
+    @($game, 'ChatManager', 'method', @('CloseQuickChat')),
+    @($ui, 'UIScoreboard', 'field', @('playerRows', 'comparePlayers'))
+  )
+  foreach ($entry in $named) {
+    $type = $entry[0].MainModule.GetType($entry[1])
+    foreach ($name in $entry[3]) {
+      $members = if ($null -eq $type) { @() } elseif ($entry[2] -eq 'field') { @($type.Fields) } else { @($type.Methods) }
+      if (-not @($members | Where-Object Name -eq $name).Count) {
+        $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'GameAccess'; Member = ''; Refs = @("$($entry[1]).$name") })
+      }
+    }
   }
 }
 
