@@ -62,7 +62,7 @@ namespace PuckReplayMod
             CheckMethod(typeof(ChatManager), "CloseQuickChat", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIScoreboard), "playerRows", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIScoreboard), "comparePlayers", true, missing, expectedAbsent, ref resolved);
-            string[] playerFields = { "steamId", "username", "number", "patreonLevel", "adminLevel", "customizationState" };
+            string[] playerFields = { "steamId", "username", "number", GameAccess.PlayerSupporterLevelField, "adminLevel", "customizationState" };
             for (int i = 0; i < playerFields.Length; i++)
             {
                 CheckField(typeof(Player), playerFields[i], true, missing, expectedAbsent, ref resolved);

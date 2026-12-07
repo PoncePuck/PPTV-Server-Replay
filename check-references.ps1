@@ -221,17 +221,76 @@ elseif ((Split-Path $Libs -Leaf) -ne 'libs_1153') {
     $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'SynchronizedObject'; Member = ''; Refs = @('DriveExternally(SynchronizedObjectDriveCadence.PerFrame)') })
   }
 }
-if ((Split-Path $Libs -Leaf) -eq 'libs_1551_1') {
+# Members that the mod finds by name (reflection or a dynamic Harmony target). A rename or a type
+# change stops that feature at run time without a compile error, so check the name and the type.
+# For a field the expected value is the field type; for a method it is the full method name.
+function Test-NamedMember($assembly, $typeName, $memberName, $expected) {
+  $type = if ($null -ne $assembly) { $assembly.MainModule.GetType($typeName) } else { $null }
+  $actual = 'missing'
+  if ($null -ne $type) {
+    $field = @($type.Fields | Where-Object Name -eq $memberName)
+    $methods = @($type.Methods | Where-Object Name -eq $memberName)
+    if ($field.Count) { $actual = $field[0].FieldType.FullName }
+    elseif ($methods.Count) { $actual = ($methods | ForEach-Object FullName) -join '; ' }
+  }
+  if ($actual -ne $expected) {
+    $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = $typeName; Member = $memberName; Refs = @("expected $expected, found $actual") })
+  }
+}
+
+function Resolve-Game($name) {
+  try { $resolver.Resolve([Mono.Cecil.AssemblyNameReference]::new($name, [version]'0.0.0.0')) } catch { $null }
+}
+
+# Every build: the stick blade patch and the spectator camera patches.
+$libsName = Split-Path $Libs -Leaf
+Test-NamedMember $game 'Stick' 'bladeAngleStep' 'System.Single'
+Test-NamedMember $game 'Stick' 'rotationContainer' 'UnityEngine.GameObject'
+foreach ($name in 'movementSpeed', 'positionSmoothTime', 'lookSmoothing', 'pitchMin', 'pitchMax', 'pitch', 'yaw', 'targetPitch', 'targetYaw') {
+  Test-NamedMember $game 'SpectatorCamera' $name 'System.Single'
+}
+Test-NamedMember $game 'SpectatorCamera' 'position' 'UnityEngine.Vector3'
+Test-NamedMember $game 'SpectatorCamera' 'positionVelocity' 'UnityEngine.Vector3'
+if ($libsName -eq 'libs_1153') { Test-NamedMember $game 'SpectatorCamera' 'OnTick' 'System.Void SpectatorCamera::OnTick(System.Single)' }
+else { Test-NamedMember $game 'SpectatorCamera' 'Update' 'System.Void SpectatorCamera::Update()' }
+
+# The B1551 API set (B1551 and B1572 builds). The names match the PuckLibs prefixes of the csproj.
+if ($libsName -like 'libs_1551*' -or $libsName -like 'libs_1572*') {
   $signature = 'System.UInt16,System.String,System.Int32,System.String,System.Boolean,System.Boolean,System.Boolean,System.String'
   $start = @($game.MainModule.GetType('ServerManager').Methods | Where-Object {
     $_.Name -eq 'StartHost' -and ($_.Parameters.ParameterType.FullName -join ',') -eq $signature
   })
-  $core = $resolver.Resolve([Mono.Cecil.AssemblyNameReference]::new('Puck.Core', [version]'0.0.0.0'))
+  $core = Resolve-Game 'Puck.Core'
+  $ui = Resolve-Game 'Puck.UI'
   $channel = $core.MainModule.GetType('EventManager').NestedTypes | Where-Object Name -eq 'Channel`1'
   $listeners = @($channel.Fields | Where-Object { $_.Name -eq 'Listeners' -and $_.IsStatic -and $_.FieldType.FullName -eq 'System.Action`1<T>[]' })
   if (-not $start.Count -or -not $listeners.Count) {
     $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'GameAccess'; Member = ''; Refs = @('StartHost signature or Channel<T>.Listeners') })
   }
+
+  Test-NamedMember $core 'MonoBehaviourSingleton`1' 'instance' 'T'
+  Test-NamedMember $core 'NetworkBehaviourSingleton`1' 'instance' 'T'
+
+  # The supporter-level field name comes from the DLL (GameAccess.PlayerSupporterLevelField), so
+  # a wrong name in the DLL fails here and not only at run time. B1572 renamed the field from
+  # patreonLevel to supporterLevel.
+  $levelField = @($asm.MainModule.GetType('PuckReplayMod.GameAccess').Fields | Where-Object { $_.Name -eq 'PlayerSupporterLevelField' -and $_.HasConstant })
+  if ($levelField.Count) { Test-NamedMember $game 'Player' ([string]$levelField[0].Constant) 'Unity.Netcode.NetworkVariable`1<System.Int32>' }
+  else { $findings.Add([pscustomobject]@{ Kind = 'CONTRACT'; Type = 'PuckReplayMod.GameAccess'; Member = 'PlayerSupporterLevelField'; Refs = @('constant missing in the DLL') }) }
+  foreach ($name in 'number', 'adminLevel') { Test-NamedMember $game 'Player' $name 'Unity.Netcode.NetworkVariable`1<System.Int32>' }
+  foreach ($name in 'steamId', 'username') { Test-NamedMember $game 'Player' $name 'Unity.Netcode.NetworkVariable`1<Unity.Collections.FixedString32Bytes>' }
+  Test-NamedMember $game 'Player' 'customizationState' 'Unity.Netcode.NetworkVariable`1<PlayerCustomizationState>'
+  foreach ($name in 'stamina', 'speed') { Test-NamedMember $game 'PlayerBody' $name 'CompressedNetworkVariable`2<System.Single,System.Byte>' }
+  foreach ($name in 'isSprinting', 'isSliding', 'isStopping', 'isExtendedLeft', 'isExtendedRight') {
+    Test-NamedMember $game 'PlayerBody' $name 'Unity.Netcode.NetworkVariable`1<System.Boolean>'
+  }
+  Test-NamedMember $game 'GameSceneManager' 'isInitialSceneLoaded' 'System.Boolean'
+  Test-NamedMember $game 'ChatManager' 'CloseQuickChat' 'System.Void ChatManager::CloseQuickChat()'
+  Test-NamedMember $ui 'UIScoreboard' 'playerRows' 'TableRows`1<Player>'
+  Test-NamedMember $ui 'UIScoreboard' 'comparePlayers' 'System.Comparison`1<Player>'
+  # Dynamic Harmony targets (TargetMethods), which Test-HarmonyTarget does not see.
+  Test-NamedMember $ui 'UITeamSelect' 'get_ShouldBeVisible' 'System.Boolean UITeamSelect::get_ShouldBeVisible()'
+  Test-NamedMember $ui 'UIPositionSelect' 'get_ShouldBeVisible' 'System.Boolean UIPositionSelect::get_ShouldBeVisible()'
 }
 
 "=== {0} resolved against {1} ===" -f (Split-Path $Dll -Leaf), (Split-Path $Libs -Leaf)
@@ -260,7 +319,7 @@ if ($fatal.Count -eq 0 -and $unexpected.Count -eq 0) {
   exit 0
 }
 
-foreach ($f in $fatal) { "FATAL  [$($f.Kind)] $($f.Type)" }
+foreach ($f in $fatal) { "FATAL  [$($f.Kind)] $($f.Type) $($f.Member) -> $($f.Refs -join ', ')" }
 foreach ($f in $unexpected) { "UNEXPECTED  $($f.Type) :: $($f.Member) -> $($f.Refs -join ', ')" }
 "RESULT: FAILED"
 exit 1

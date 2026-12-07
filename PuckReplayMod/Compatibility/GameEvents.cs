@@ -122,7 +122,11 @@ namespace PuckReplayMod
             this.listener.Subscribe<PlayerGoalsChanged>(message => handler(message.Player));
             this.listener.Subscribe<PlayerAssistsChanged>(message => handler(message.Player));
             this.listener.Subscribe<PlayerPositionChanged>(message => handler(message.Player));
+#if PUCK_B1572
+            this.listener.Subscribe<PlayerSupporterLevelChanged>(message => handler(message.Player));
+#else
             this.listener.Subscribe<PlayerPatreonLevelChanged>(message => handler(message.Player));
+#endif
             this.listener.Subscribe<PlayerAdminLevelChanged>(message => handler(message.Player));
             this.listener.Subscribe<PlayerSteamIdChanged>(message => handler(message.Player));
             this.listener.Subscribe<PlayerIsMutedChanged>(message => handler(message.Player));

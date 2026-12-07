@@ -226,6 +226,35 @@ namespace PuckReplayMod
         }
     }
 
+#if PUCK_B1572
+    // B1572 adds MUTE / UNMUTE to the scoreboard menu of each player that is not local and not a
+    // bot. A replay player has the recorded Steam id, so the item changes the live mute list of
+    // the local user. On the user's own replay row it mutes the user, and B1572 has no UI to undo
+    // that (the menu of the local player has no mute item). Remove the item from replay rows.
+    [HarmonyPatch(typeof(UIScoreboard), "GetPlayerContextMenuItems")]
+    public static class ScoreboardReplayPlayerMuteItemB1572Patch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Player player, List<ContextMenuItem> __result)
+        {
+            if (__result == null || !GameAccess.IsReplayPlayer(player))
+            {
+                return;
+            }
+
+            try
+            {
+                string muteLabel = PlayerContextMenuUtils.CreateMuteItem(player.SteamId).Label;
+                __result.RemoveAll(item => item.Label == muteLabel);
+            }
+            catch (Exception exception)
+            {
+                ReplayModLog.Warning("Replay scoreboard menu filter failed: " + exception.Message);
+            }
+        }
+    }
+#endif
+
     // EventManagerGameStateDuringReplayPlaybackPatch has no B1551 patch. B1551 game modes are
     // generic classes, which Harmony does not patch safely; GameAccess.RunWithoutGameModeStateListeners
     // does the same filter without a patch.

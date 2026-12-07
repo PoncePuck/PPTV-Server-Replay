@@ -18,6 +18,11 @@
          same sources: `dotnet build -p:PuckLibs=libs_1551_1`. The B1551 mod loader reads it from
          the B1551/ subfolder of the mod folder; older builds read the root DLL. -->
     <DefineConstants Condition="$(PuckLibs.StartsWith('libs_1551'))">$(DefineConstants);PUCK_B1551</DefineConstants>
+    <!-- Puck B1572 keeps the B1551 API generation, but renames the Patreon level to the supporter
+         level and changes a few other members. The B1572 build defines PUCK_B1551 and PUCK_B1572:
+         `dotnet build -p:PuckLibs=libs_1572`. The B1572 mod loader reads it from the B1572/
+         subfolder of the mod folder. -->
+    <DefineConstants Condition="$(PuckLibs.StartsWith('libs_1572'))">$(DefineConstants);PUCK_B1551;PUCK_B1572</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
