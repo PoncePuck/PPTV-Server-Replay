@@ -26,6 +26,7 @@ namespace PuckReplayMod
         private bool uiUpdateErrorLogged;
         private bool wasRecording;
         private float frameProfileEndRealtime;
+        private float frameProfileLastRealtime;
         private float nextFrameProfileRealtime;
         private float frameProfileTotalMilliseconds;
         private float frameProfileMaxMilliseconds;
@@ -172,6 +173,8 @@ namespace PuckReplayMod
         {
             bool isRecording = this.Recorder != null && this.Recorder.IsRecording;
             float realtime = Time.realtimeSinceStartup;
+            float previousRealtime = this.frameProfileLastRealtime;
+            this.frameProfileLastRealtime = realtime;
             if (isRecording && !this.wasRecording)
             {
                 this.frameProfileEndRealtime = realtime + 14f;
@@ -188,7 +191,14 @@ namespace PuckReplayMod
                 return;
             }
 
-            float frameMilliseconds = Time.unscaledDeltaTime * 1000f;
+            // Measure the real frame time. A B1692 dedicated server sets Time.captureDeltaTime, so
+            // the frame step that Unity reports there is one tick, not the real time of the frame.
+            if (previousRealtime <= 0f)
+            {
+                return;
+            }
+
+            float frameMilliseconds = (realtime - previousRealtime) * 1000f;
             this.frameProfileTotalMilliseconds += frameMilliseconds;
             if (frameMilliseconds > this.frameProfileMaxMilliseconds)
             {
