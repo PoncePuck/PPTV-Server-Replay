@@ -280,10 +280,9 @@ if ($libsName -like 'libs_1551*' -or $libsName -like 'libs_1572*') {
   foreach ($name in 'number', 'adminLevel') { Test-NamedMember $game 'Player' $name 'Unity.Netcode.NetworkVariable`1<System.Int32>' }
   foreach ($name in 'steamId', 'username') { Test-NamedMember $game 'Player' $name 'Unity.Netcode.NetworkVariable`1<Unity.Collections.FixedString32Bytes>' }
   Test-NamedMember $game 'Player' 'customizationState' 'Unity.Netcode.NetworkVariable`1<PlayerCustomizationState>'
-  foreach ($name in 'stamina', 'speed') { Test-NamedMember $game 'PlayerBody' $name 'CompressedNetworkVariable`2<System.Single,System.Byte>' }
-  foreach ($name in 'isSprinting', 'isSliding', 'isStopping', 'isExtendedLeft', 'isExtendedRight') {
-    Test-NamedMember $game 'PlayerBody' $name 'Unity.Netcode.NetworkVariable`1<System.Boolean>'
-  }
+  # The replay body state goes through PlayerBody.Server_ApplyReplayState, not the private fields.
+  # B1692 changed the private stamina and speed fields from network variables to plain floats.
+  Test-NamedMember $game 'PlayerBody' 'Server_ApplyReplayState' 'System.Void PlayerBody::Server_ApplyReplayState(ReplayPlayerBodyStateSample&)'
   Test-NamedMember $game 'GameSceneManager' 'isInitialSceneLoaded' 'System.Boolean'
   Test-NamedMember $game 'ChatManager' 'CloseQuickChat' 'System.Void ChatManager::CloseQuickChat()'
   Test-NamedMember $ui 'UIScoreboard' 'playerRows' 'TableRows`1<Player>'

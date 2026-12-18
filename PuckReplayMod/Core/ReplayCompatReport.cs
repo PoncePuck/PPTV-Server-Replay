@@ -67,12 +67,6 @@ namespace PuckReplayMod
             {
                 CheckField(typeof(Player), playerFields[i], true, missing, expectedAbsent, ref resolved);
             }
-
-            string[] bodyFields = { "stamina", "speed", "isSprinting", "isSliding", "isStopping", "isExtendedLeft", "isExtendedRight" };
-            for (int i = 0; i < bodyFields.Length; i++)
-            {
-                CheckField(typeof(PlayerBody), bodyFields[i], true, missing, expectedAbsent, ref resolved);
-            }
 #else
             CheckField(typeof(EventManager), "events", true, missing, expectedAbsent, ref resolved);
             CheckField(typeof(UIScoreboard), "playerVisualElementMap", true, missing, expectedAbsent, ref resolved);

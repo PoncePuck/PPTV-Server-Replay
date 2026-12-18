@@ -526,13 +526,21 @@ namespace PuckReplayMod
         public static void WriteBodyValues(PlayerBody body, BodyValues values)
         {
 #if PUCK_B1551
-            PrivateCompressedFloat<PlayerBody>.Set(body, "stamina", values.Stamina);
-            PrivateCompressedFloat<PlayerBody>.Set(body, "speed", values.Speed);
-            PrivateNetworkVariable<PlayerBody, bool>.Set(body, "isSprinting", values.IsSprinting);
-            PrivateNetworkVariable<PlayerBody, bool>.Set(body, "isSliding", values.IsSliding);
-            PrivateNetworkVariable<PlayerBody, bool>.Set(body, "isStopping", values.IsStopping);
-            PrivateNetworkVariable<PlayerBody, bool>.Set(body, "isExtendedLeft", values.IsExtendedLeft);
-            PrivateNetworkVariable<PlayerBody, bool>.Set(body, "isExtendedRight", values.IsExtendedRight);
+            // The game's own replay writes the body state with this method. B1692 changed the
+            // private stamina and speed fields from network variables to plain floats, so the
+            // mod does not write these fields by name. B1551.1, B1572 and B1692 all have this
+            // method.
+            ReplayPlayerBodyStateSample sample = new ReplayPlayerBodyStateSample
+            {
+                Stamina = values.Stamina,
+                Speed = values.Speed,
+                IsSprinting = values.IsSprinting,
+                IsSliding = values.IsSliding,
+                IsStopping = values.IsStopping,
+                IsExtendedLeft = values.IsExtendedLeft,
+                IsExtendedRight = values.IsExtendedRight
+            };
+            body.Server_ApplyReplayState(in sample);
 #else
             body.Stamina.Value = values.Stamina;
             body.Speed.Value = values.Speed;
@@ -839,33 +847,6 @@ namespace PuckReplayMod
                 }
 
                 NetworkVariable<TValue> variable = field != null ? field.GetValue(owner) as NetworkVariable<TValue> : null;
-                if (variable != null)
-                {
-                    variable.Value = value;
-                }
-            }
-        }
-
-        private static class PrivateCompressedFloat<TOwner>
-        {
-            private static readonly Dictionary<string, FieldInfo> Fields = new Dictionary<string, FieldInfo>();
-
-            public static void Set(TOwner owner, string fieldName, float value)
-            {
-                FieldInfo field;
-                if (!Fields.TryGetValue(fieldName, out field))
-                {
-                    field = AccessTools.Field(typeof(TOwner), fieldName);
-                    if (field == null || !typeof(CompressedNetworkVariable<float, byte>).IsAssignableFrom(field.FieldType))
-                    {
-                        field = null;
-                        ReplayModLog.Warning("Replay value " + typeof(TOwner).Name + "." + fieldName + " is not available on this Puck build; it is not replayed.");
-                    }
-
-                    Fields[fieldName] = field;
-                }
-
-                CompressedNetworkVariable<float, byte> variable = field != null ? field.GetValue(owner) as CompressedNetworkVariable<float, byte> : null;
                 if (variable != null)
                 {
                     variable.Value = value;
