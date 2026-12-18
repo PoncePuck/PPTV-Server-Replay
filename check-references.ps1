@@ -254,8 +254,8 @@ Test-NamedMember $game 'SpectatorCamera' 'positionVelocity' 'UnityEngine.Vector3
 if ($libsName -eq 'libs_1153') { Test-NamedMember $game 'SpectatorCamera' 'OnTick' 'System.Void SpectatorCamera::OnTick(System.Single)' }
 else { Test-NamedMember $game 'SpectatorCamera' 'Update' 'System.Void SpectatorCamera::Update()' }
 
-# The B1551 API set (B1551 and B1572 builds). The names match the PuckLibs prefixes of the csproj.
-if ($libsName -like 'libs_1551*' -or $libsName -like 'libs_1572*') {
+# The B1551 API set (B1551, B1572 and B1692 builds). The names match the PuckLibs prefixes of the csproj.
+if ($libsName -like 'libs_1551*' -or $libsName -like 'libs_1572*' -or $libsName -like 'libs_1692*') {
   $signature = 'System.UInt16,System.String,System.Int32,System.String,System.Boolean,System.Boolean,System.Boolean,System.String'
   $start = @($game.MainModule.GetType('ServerManager').Methods | Where-Object {
     $_.Name -eq 'StartHost' -and ($_.Parameters.ParameterType.FullName -join ',') -eq $signature

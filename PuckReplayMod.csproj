@@ -23,6 +23,11 @@
          `dotnet build -p:PuckLibs=libs_1572`. The B1572 mod loader reads it from the B1572/
          subfolder of the mod folder. -->
     <DefineConstants Condition="$(PuckLibs.StartsWith('libs_1572'))">$(DefineConstants);PUCK_B1551;PUCK_B1572</DefineConstants>
+    <!-- Puck B1692 keeps the B1572 API set, so the B1692 build defines PUCK_B1551, PUCK_B1572 and
+         PUCK_B1692: `dotnet build -p:PuckLibs=libs_1692`. The B1692 client blocks a mod without a
+         B1692/ folder, and the B1692 mod loader reads the DLL from that folder. libs_1692 holds
+         the B1692 Linux dedicated-server assemblies. -->
+    <DefineConstants Condition="$(PuckLibs.StartsWith('libs_1692'))">$(DefineConstants);PUCK_B1551;PUCK_B1572;PUCK_B1692</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
